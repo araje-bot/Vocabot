@@ -1,0 +1,41 @@
+{
+  "words": {
+    "v-0001": {
+      "bucket": 3,
+      "next_review_at": 1785766131.428195,
+      "times_practiced": 5,
+      "times_passed": 4
+    },
+    "v-0002": {
+      "bucket": 2,
+      "next_review_at": 1785765970.4433868,
+      "times_practiced": 7,
+      "times_passed": 4
+    },
+    "v-0003": {
+      "bucket": 2,
+      "next_review_at": 1785765888.587064,
+      "times_practiced": 3,
+      "times_passed": 2
+    },
+    "v-0004": {
+      "bucket": 1,
+      "next_review_at": 1785765132.3961642,
+      "times_practiced": 14,
+      "times_passed": 8
+    }
+  },
+  "delivered_ids": [
+    "v-0001",
+    "v-0002",
+    "v-0003",
+    "v-0004"
+  ],
+  "last_cycle_at": 1785762254.001935,
+  "session": {
+    "learned": 4,
+    "practiced": 29,
+    "passed": 18,
+    "streak": 3
+  }
+}

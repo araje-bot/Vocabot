@@ -1,0 +1,768 @@
+[
+  {
+    "id": "v-0001",
+    "word": "analyze",
+    "part_of_speech": "verb",
+    "definition": "consider in detail and subject to an analysis in order to discover essential features or meaning",
+    "example_sentence": "Analyze a sonnet by Shakespeare.",
+    "replaces": [
+      "analyse",
+      "canvas",
+      "canvass"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 3.84
+  },
+  {
+    "id": "v-0002",
+    "word": "approach",
+    "part_of_speech": "noun",
+    "definition": "ideas or actions intended to deal with a problem or situation",
+    "example_sentence": "His approach to every problem is to draw up a list of pros and cons.",
+    "replaces": [
+      "attack"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.93
+  },
+  {
+    "id": "v-0003",
+    "word": "area",
+    "part_of_speech": "noun",
+    "definition": "a particular geographical region of indefinite boundary (usually serving some special purpose or distinguished by its people or culture or geography)",
+    "example_sentence": "It was a mountainous area.",
+    "replaces": [
+      "country"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.46
+  },
+  {
+    "id": "v-0004",
+    "word": "assess",
+    "part_of_speech": "verb",
+    "definition": "evaluate or estimate the nature, quality, ability, extent, or significance of",
+    "example_sentence": "The team needs to assess this before moving forward.",
+    "replaces": [
+      "appraise",
+      "evaluate",
+      "measure"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 4.07
+  },
+  {
+    "id": "v-0005",
+    "word": "assume",
+    "part_of_speech": "verb",
+    "definition": "take to be the case or to be true; accept without verification or proof",
+    "example_sentence": "I assume his train was late.",
+    "replaces": [
+      "presume"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.57
+  },
+  {
+    "id": "v-0006",
+    "word": "authority",
+    "part_of_speech": "noun",
+    "definition": "the power or right to give orders or make decisions",
+    "example_sentence": "He has the authority to issue warrants.",
+    "replaces": [
+      "authorisation",
+      "authorization",
+      "dominance"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.81
+  },
+  {
+    "id": "v-0007",
+    "word": "available",
+    "part_of_speech": "adjective",
+    "definition": "obtainable or accessible and ready for use or service",
+    "example_sentence": "Kept a fire extinguisher available.",
+    "replaces": [
+      "available"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.28
+  },
+  {
+    "id": "v-0008",
+    "word": "benefit",
+    "part_of_speech": "noun",
+    "definition": "something that aids or promotes well-being",
+    "example_sentence": "For the benefit of all.",
+    "replaces": [
+      "welfare"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.82
+  },
+  {
+    "id": "v-0009",
+    "word": "concept",
+    "part_of_speech": "noun",
+    "definition": "an abstract or general idea inferred or derived from specific instances",
+    "example_sentence": "That is a clear example of concept.",
+    "replaces": [
+      "conception",
+      "construct"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.77
+  },
+  {
+    "id": "v-0010",
+    "word": "consist",
+    "part_of_speech": "verb",
+    "definition": "originate (in)",
+    "example_sentence": "The team needs to consist this before moving forward.",
+    "replaces": [
+      "dwell",
+      "lie"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 3.94
+  },
+  {
+    "id": "v-0011",
+    "word": "context",
+    "part_of_speech": "noun",
+    "definition": "the set of facts or circumstances that surround a situation or event",
+    "example_sentence": "The historical context.",
+    "replaces": [
+      "circumstance",
+      "setting"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.63
+  },
+  {
+    "id": "v-0012",
+    "word": "contract",
+    "part_of_speech": "noun",
+    "definition": "a binding agreement between two or more persons that is enforceable by law",
+    "example_sentence": "That is a clear example of contract.",
+    "replaces": [
+      "contract"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.94
+  },
+  {
+    "id": "v-0013",
+    "word": "create",
+    "part_of_speech": "verb",
+    "definition": "make or cause to be or to become",
+    "example_sentence": "Create a furor.",
+    "replaces": [
+      "make"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.02
+  },
+  {
+    "id": "v-0014",
+    "word": "define",
+    "part_of_speech": "verb",
+    "definition": "give a definition for the meaning of a word",
+    "example_sentence": "Define `sadness'.",
+    "replaces": [
+      "define"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.31
+  },
+  {
+    "id": "v-0015",
+    "word": "derive",
+    "part_of_speech": "verb",
+    "definition": "obtain",
+    "example_sentence": "Derive pleasure from one's garden.",
+    "replaces": [
+      "gain"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 3.51
+  },
+  {
+    "id": "v-0016",
+    "word": "distribute",
+    "part_of_speech": "verb",
+    "definition": "administer or bestow, as in small portions",
+    "example_sentence": "The team needs to distribute this before moving forward.",
+    "replaces": [
+      "administer",
+      "allot",
+      "deal"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 3.79
+  },
+  {
+    "id": "v-0017",
+    "word": "economy",
+    "part_of_speech": "noun",
+    "definition": "the efficient use of resources",
+    "example_sentence": "Economy of effort.",
+    "replaces": [
+      "economy"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.87
+  },
+  {
+    "id": "v-0018",
+    "word": "environment",
+    "part_of_speech": "noun",
+    "definition": "the totality of surrounding conditions",
+    "example_sentence": "He longed for the comfortable environment of his living room.",
+    "replaces": [
+      "environment"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.87
+  },
+  {
+    "id": "v-0019",
+    "word": "establish",
+    "part_of_speech": "verb",
+    "definition": "set up or found",
+    "example_sentence": "The team needs to establish this before moving forward.",
+    "replaces": [
+      "found",
+      "launch"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.46
+  },
+  {
+    "id": "v-0020",
+    "word": "estimate",
+    "part_of_speech": "verb",
+    "definition": "judge tentatively or form an estimate of (quantities or time)",
+    "example_sentence": "I estimate this chicken to weigh three pounds.",
+    "replaces": [
+      "approximate",
+      "gauge",
+      "guess"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 4.29
+  },
+  {
+    "id": "v-0021",
+    "word": "evident",
+    "part_of_speech": "adjective",
+    "definition": "clearly revealed to the mind or the senses or judgment",
+    "example_sentence": "Evident hostility.",
+    "replaces": [
+      "apparent",
+      "manifest",
+      "patent"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 3.99
+  },
+  {
+    "id": "v-0022",
+    "word": "export",
+    "part_of_speech": "verb",
+    "definition": "sell or transfer abroad",
+    "example_sentence": "We export less than we import and have a negative trade balance.",
+    "replaces": [
+      "export"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 4.24
+  },
+  {
+    "id": "v-0023",
+    "word": "factor",
+    "part_of_speech": "noun",
+    "definition": "anything that contributes causally to a result",
+    "example_sentence": "A number of factors determined the outcome.",
+    "replaces": [
+      "factor"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.67
+  },
+  {
+    "id": "v-0024",
+    "word": "finance",
+    "part_of_speech": "noun",
+    "definition": "the commercial activity of providing funds and capital",
+    "example_sentence": "That is a clear example of finance.",
+    "replaces": [
+      "finance"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.65
+  },
+  {
+    "id": "v-0025",
+    "word": "formula",
+    "part_of_speech": "noun",
+    "definition": "something regarded as a normative example",
+    "example_sentence": "His formula for impressing visitors.",
+    "replaces": [
+      "convention",
+      "normal",
+      "pattern"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.45
+  },
+  {
+    "id": "v-0026",
+    "word": "function",
+    "part_of_speech": "noun",
+    "definition": "what something is used for",
+    "example_sentence": "The function of an auger is to bore holes.",
+    "replaces": [
+      "purpose",
+      "role",
+      "use"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.78
+  },
+  {
+    "id": "v-0027",
+    "word": "identify",
+    "part_of_speech": "verb",
+    "definition": "recognize as being; establish the identity of someone or something",
+    "example_sentence": "The team needs to identify this before moving forward.",
+    "replaces": [
+      "place"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.56
+  },
+  {
+    "id": "v-0028",
+    "word": "income",
+    "part_of_speech": "noun",
+    "definition": "the financial gain (earned or unearned) accruing over a given period of time",
+    "example_sentence": "That is a clear example of income.",
+    "replaces": [
+      "income"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.97
+  },
+  {
+    "id": "v-0029",
+    "word": "indicate",
+    "part_of_speech": "verb",
+    "definition": "be a signal for or a symptom of",
+    "example_sentence": "These symptoms indicate a serious illness.",
+    "replaces": [
+      "bespeak",
+      "betoken",
+      "point"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.35
+  },
+  {
+    "id": "v-0030",
+    "word": "individual",
+    "part_of_speech": "noun",
+    "definition": "a human being",
+    "example_sentence": "That is a clear example of individual.",
+    "replaces": [
+      "mortal",
+      "person",
+      "somebody"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.0
+  },
+  {
+    "id": "v-0031",
+    "word": "interpret",
+    "part_of_speech": "verb",
+    "definition": "make sense of; assign a meaning to",
+    "example_sentence": "How do you interpret his behavior?.",
+    "replaces": [
+      "construe",
+      "see"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 3.81
+  },
+  {
+    "id": "v-0032",
+    "word": "involve",
+    "part_of_speech": "verb",
+    "definition": "connect closely and often incriminatingly",
+    "example_sentence": "The team needs to involve this before moving forward.",
+    "replaces": [
+      "affect",
+      "regard"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 4.28
+  },
+  {
+    "id": "v-0033",
+    "word": "issue",
+    "part_of_speech": "noun",
+    "definition": "an important question that is in dispute and must be settled",
+    "example_sentence": "The issue could be settled by requiring public education for everyone.",
+    "replaces": [
+      "issue"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.23
+  },
+  {
+    "id": "v-0034",
+    "word": "labor",
+    "part_of_speech": "noun",
+    "definition": "a social class comprising those who do manual labor or work for wages",
+    "example_sentence": "There is a shortage of skilled labor in this field.",
+    "replaces": [
+      "labour",
+      "proletariat"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.77
+  },
+  {
+    "id": "v-0035",
+    "word": "legal",
+    "part_of_speech": "adjective",
+    "definition": "of or relating to jurisprudence",
+    "example_sentence": "Legal loophole.",
+    "replaces": [
+      "legal"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.08
+  },
+  {
+    "id": "v-0036",
+    "word": "major",
+    "part_of_speech": "adjective",
+    "definition": "of greater importance or stature or rank",
+    "example_sentence": "A major artist.",
+    "replaces": [
+      "major"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.3
+  },
+  {
+    "id": "v-0037",
+    "word": "method",
+    "part_of_speech": "noun",
+    "definition": "a way of doing something, especially a systematic way; implies an orderly logical arrangement (usually in steps)",
+    "example_sentence": "That is a clear example of method.",
+    "replaces": [
+      "method"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.8
+  },
+  {
+    "id": "v-0038",
+    "word": "occur",
+    "part_of_speech": "verb",
+    "definition": "come to pass",
+    "example_sentence": "Nothing occurred that seemed important.",
+    "replaces": [
+      "hap",
+      "happen",
+      "pass"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.47
+  },
+  {
+    "id": "v-0039",
+    "word": "period",
+    "part_of_speech": "noun",
+    "definition": "an amount of time",
+    "example_sentence": "A time period of 30 years.",
+    "replaces": [
+      "period"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.21
+  },
+  {
+    "id": "v-0040",
+    "word": "policy",
+    "part_of_speech": "noun",
+    "definition": "a plan of action adopted by an individual or social group",
+    "example_sentence": "It was a policy of retribution.",
+    "replaces": [
+      "policy"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.17
+  },
+  {
+    "id": "v-0041",
+    "word": "principle",
+    "part_of_speech": "noun",
+    "definition": "a basic generalization that is accepted as true and that can be used as a basis for reasoning or conduct",
+    "example_sentence": "Their principles of composition characterized all their works.",
+    "replaces": [
+      "rule"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.34
+  },
+  {
+    "id": "v-0042",
+    "word": "proceed",
+    "part_of_speech": "verb",
+    "definition": "continue talking;  he continued,",
+    "example_sentence": "The team needs to proceed this before moving forward.",
+    "replaces": [
+      "continue"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 4.18
+  },
+  {
+    "id": "v-0043",
+    "word": "process",
+    "part_of_speech": "noun",
+    "definition": "a particular course of action intended to achieve a result",
+    "example_sentence": "It was a process of trial and error.",
+    "replaces": [
+      "procedure"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.26
+  },
+  {
+    "id": "v-0044",
+    "word": "require",
+    "part_of_speech": "verb",
+    "definition": "require as useful, just, or proper",
+    "example_sentence": "Success usually requires hard work.",
+    "replaces": [
+      "ask",
+      "demand",
+      "involve"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.78
+  },
+  {
+    "id": "v-0045",
+    "word": "research",
+    "part_of_speech": "noun",
+    "definition": "a search for knowledge",
+    "example_sentence": "Their pottery deserves more research than it has received.",
+    "replaces": [
+      "enquiry",
+      "inquiry"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.39
+  },
+  {
+    "id": "v-0046",
+    "word": "respond",
+    "part_of_speech": "verb",
+    "definition": "react verbally",
+    "example_sentence": "The team needs to respond this before moving forward.",
+    "replaces": [
+      "answer",
+      "reply"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.53
+  },
+  {
+    "id": "v-0047",
+    "word": "role",
+    "part_of_speech": "noun",
+    "definition": "the actions and activities assigned to or required or expected of a person or group",
+    "example_sentence": "Play its role.",
+    "replaces": [
+      "function",
+      "office",
+      "part"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.16
+  },
+  {
+    "id": "v-0048",
+    "word": "section",
+    "part_of_speech": "noun",
+    "definition": "a self-contained part of a larger composition (written or musical)",
+    "example_sentence": "He always turns first to the business section.",
+    "replaces": [
+      "subdivision"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.0
+  },
+  {
+    "id": "v-0049",
+    "word": "sector",
+    "part_of_speech": "noun",
+    "definition": "a social group that forms part of the society or the economy",
+    "example_sentence": "The public sector.",
+    "replaces": [
+      "sector"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.66
+  },
+  {
+    "id": "v-0050",
+    "word": "significant",
+    "part_of_speech": "adjective",
+    "definition": "important in effect or meaning",
+    "example_sentence": "A significant change in tax laws.",
+    "replaces": [
+      "important"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.98
+  },
+  {
+    "id": "v-0051",
+    "word": "similar",
+    "part_of_speech": "adjective",
+    "definition": "marked by correspondence or resemblance",
+    "example_sentence": "Similar food at similar prices.",
+    "replaces": [
+      "similar"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.21
+  },
+  {
+    "id": "v-0052",
+    "word": "source",
+    "part_of_speech": "noun",
+    "definition": "the place where something begins, where it springs into being",
+    "example_sentence": "Pittsburgh is the source of the Ohio River.",
+    "replaces": [
+      "beginning",
+      "origin",
+      "root"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.15
+  },
+  {
+    "id": "v-0053",
+    "word": "specific",
+    "part_of_speech": "adjective",
+    "definition": "(sometimes followed by `to') applying to or characterized by or distinguishing something particular or special or unique",
+    "example_sentence": "Rules with specific application.",
+    "replaces": [
+      "specific"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 5.03
+  },
+  {
+    "id": "v-0054",
+    "word": "structure",
+    "part_of_speech": "noun",
+    "definition": "a thing constructed; a complex entity constructed of many parts",
+    "example_sentence": "The structure consisted of a series of arches.",
+    "replaces": [
+      "construction"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.84
+  },
+  {
+    "id": "v-0055",
+    "word": "theory",
+    "part_of_speech": "noun",
+    "definition": "a well-substantiated explanation of some aspect of the natural world; an organized system of accepted knowledge that applies in a variety of circumstances to explain a specific set of phenomena",
+    "example_sentence": "True in fact and theory.",
+    "replaces": [
+      "theory"
+    ],
+    "category": "academic",
+    "difficulty": 1,
+    "zipf_frequency": 4.88
+  },
+  {
+    "id": "v-0056",
+    "word": "vary",
+    "part_of_speech": "verb",
+    "definition": "become different in some particular way, without permanently losing one's or its former characteristics or essence",
+    "example_sentence": "The team needs to vary this before moving forward.",
+    "replaces": [
+      "alter",
+      "change"
+    ],
+    "category": "academic",
+    "difficulty": 2,
+    "zipf_frequency": 4.25
+  }
+]
