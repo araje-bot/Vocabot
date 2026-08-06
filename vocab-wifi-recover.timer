@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically check for Akash-2G and escape the vocab-ap fallback trap
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=3min
+Unit=vocab-wifi-recover.service
+
+[Install]
+WantedBy=timers.target

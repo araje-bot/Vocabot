@@ -1,0 +1,6 @@
+[Unit]
+Description=Check if Akash-2G is back and drop the vocab-ap fallback hotspot
+
+[Service]
+Type=oneshot
+ExecStart=/home/akash/wifi_recover.sh

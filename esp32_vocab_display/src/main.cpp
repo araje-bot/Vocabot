@@ -350,7 +350,7 @@ void setup() {
   forceBacklightOn();
 
   tft.init();
-  tft.setRotation(1);  // landscape; try 3 if upside down
+  tft.setRotation(3);  // was 1 -- flipped 180° per user report of upside-down display
   forceBacklightOn();
 
   // Short splash (less current spike than long full-bright fills)
@@ -548,7 +548,7 @@ void initTouch() {
   touchSPI.end();
   touchSPI.begin(XPT2046_SCK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
   touch.begin(touchSPI);
-  touch.setRotation(1);
+  touch.setRotation(3);  // kept in sync with tft.setRotation(3) above
 }
 
 void setupOta() {

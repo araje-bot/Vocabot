@@ -108,10 +108,20 @@ module perf_z(nx, ny, pitch, dia, len) {
 
 // Boss with a heat-set insert bore. Every fastener here is an insert, never
 // self-tapping — these joints get opened repeatedly.
-module boss(od, bore, h) {
+//
+// `embed` extends the boss embed_mm past its own local Z=0 (i.e. behind
+// wherever it's placed) so it genuinely overlaps the surface it's meant to
+// fuse to, rather than just touching it face-to-face. A union of two solids
+// that only share a boundary plane is not a robust manifold merge -- CGAL
+// can (and here, did) leave them as separate volumes in the output mesh,
+// which means a floating/detached piece in the sliced print. Verified via
+// actual render: before this fix, base+head reported 8 separate volumes
+// each; this is not a cosmetic concern.
+module boss(od, bore, h, embed_mm = 0.4) {
     difference() {
-        cylinder(d = od, h = h);
-        translate([0, 0, -eps]) cylinder(d = bore, h = h + 2*eps);
+        translate([0, 0, -embed_mm]) cylinder(d = od, h = h + embed_mm);
+        translate([0, 0, -embed_mm - eps])
+            cylinder(d = bore, h = h + embed_mm + 2*eps);
     }
 }
 
@@ -124,9 +134,17 @@ module pi_standoffs() {
         translate([p[0], p[1], floor_t]) boss(7, 4.2, standoff_h);
 }
 
+// FIXED: sitting at Z=70 with nothing beneath them, these bosses were
+// floating 5-7mm clear of the nearest wall and well above the floor slab
+// (Z 0-4) -- confirmed by render (contributed to base's 8-volume count).
+// A support pillar ties each one down to the floor, same fix pattern as
+// idler_support() on the lid.
 module lid_bosses() {
-    for (x = [-65, 65], y = [-50, 50])
+    for (x = [-65, 65], y = [-50, 50]) {
         translate([x, y, base_body_h - 12]) boss(8, 4.2, 12);
+        translate([x, y, floor_t - 0.4])
+            cylinder(d = 8, h = (base_body_h - 12) - floor_t + 0.4);
+    }
 }
 
 // Single clearance windows rather than per-connector cutouts: tolerant of
@@ -162,9 +180,14 @@ module servo_pocket() {
         cube([23.5, 12.5, 23], center = true);
 }
 
+// FIXED: same floating-boss issue as lid_bosses -- 5-17mm clear of the
+// nearest wall, well above the floor. Pillar ties each one down.
 module servo_tab_bosses() {
-    for (dy = [-14, 14])
+    for (dy = [-14, 14]) {
         translate([servo_x, pivot_y + dy, base_body_h - 6]) boss(6, 1.6, 6);
+        translate([servo_x, pivot_y + dy, floor_t - 0.4])
+            cylinder(d = 6, h = (base_body_h - 6) - floor_t + 0.4);
+    }
 }
 
 // Lives on the lid, not the base: the pivot sits 3mm above the lid's top
@@ -172,10 +195,13 @@ module servo_tab_bosses() {
 
 // Slack channel: the camera->display and Pi->camera jumpers must never go
 // taut through the tilt range. Tension on these has caused dropouts.
+// FIXED: outer cube started exactly at Z=floor_t (touching the floor's top
+// face with zero overlap) -- the same coincident-face defect boss() had.
+// Embedding 0.4mm into the floor gives it a real fused connection.
 module wire_channel() {
     difference() {
-        translate([-50, base_d/2 - wall - 15, floor_t])
-            cube([100, 10, 6]);
+        translate([-50, base_d/2 - wall - 15, floor_t - 0.4])
+            cube([100, 10, 6.4]);
         translate([-50 - eps, base_d/2 - wall - 13, floor_t + 2])
             cube([100 + 2*eps, 6, 6]);
     }
@@ -207,11 +233,14 @@ module base() {
 // ============================================================================
 
 // Pivot axis sits at global Z=pivot_z, i.e. (pivot_z - base_body_h) above
-// the lid's own origin. Pillar carries the idler end up to it.
+// the lid's own origin. Pillar carries the idler end up to it. Embeds 0.4mm
+// into the lid (not the old 0.01mm) for a real fused overlap -- see boss()'s
+// comment for why that distinction matters.
 module idler_support() {
     pz = pivot_z - base_body_h;   // pivot height in lid-local coords
-    translate([idler_x, pivot_y, lid_t - eps])
-        cylinder(d = 12, h = pz - lid_t + eps);
+    embed_mm = 0.4;
+    translate([idler_x, pivot_y, lid_t - embed_mm])
+        cylinder(d = 12, h = pz - lid_t + embed_mm);
     translate([idler_x, pivot_y, pz])
         rotate([0, -90, 0]) cylinder(d = 5, h = 8);
 }
@@ -248,23 +277,37 @@ module lid() {
 // Head-local origin: bottom, centered in X and depth. Front face at +Y.
 // Pivot passes through head-local (0, -5, 10).
 
+// FIXED: these previously anchored 4-8mm short of the front inner wall
+// (head_d/2 - wall - 4, etc.) -- floating in every axis, confirmed by
+// render (8 disconnected volumes) and by direct measurement (4mm/13mm
+// gaps to the nearest wall). Anchoring at the wall face itself
+// (head_d/2 - wall) with boss()'s embed lets these actually fuse into the
+// wall and project backward into the cavity as real standoffs. Also fixed
+// bore from 3.6mm to 4.2mm to match the M2.5 heat-set insert used
+// everywhere else -- the smaller bore was inconsistent with that rule.
 module disp_bosses() {
     for (x = [-1, 1], z = [-1, 1])
         translate([x * (disp_pcb_w/2 - 4),
-                   head_d/2 - wall - 4,
+                   head_d/2 - wall,
                    32 + z * (disp_pcb_h/2 - 4)])
-            rotate([90, 0, 0]) boss(7, 3.6, 8);
+            rotate([90, 0, 0]) boss(7, 4.2, 8);
 }
 
+// FIXED: previously centered entirely within the hollow interior (never
+// touching the wall's solid material at all), so it was a no-op cut --
+// nothing to carve. Repositioned to actually straddle the wall thickness
+// and extend into the cavity far enough for the camera module (~6mm
+// thick) plus clearance for its connector/wires.
 module cam_pocket() {
     translate([0, head_d/2 - wall - 4, 72])
-        rotate([90, 0, 0]) cube([24, 21, 8], center = true);
+        rotate([90, 0, 0]) cube([24, 21, 12], center = true);
 }
 
+// Same floating-boss fix as disp_bosses -- anchored at the wall face now.
 module cam_bosses() {
     for (dx = [-8, 8])
-        translate([dx, head_d/2 - wall - 8, 72])
-            rotate([90, 0, 0]) boss(5, 1.6, 5);
+        translate([dx, head_d/2 - wall, 72])
+            rotate([90, 0, 0]) boss(5, 1.6, 8);
 }
 
 // Aperture must be >= the glass on all four sides: resistive touch needs
