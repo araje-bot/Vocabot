@@ -1,0 +1,6 @@
+{
+  "files.associations": {
+    "wifi_config.h": "cpp"
+  },
+  "C_Cpp.default.configurationProvider": "platformio.platformio-ide"
+}

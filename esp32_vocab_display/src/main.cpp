@@ -1,0 +1,1088 @@
+/*
+  ESP32-2432S032 vocab satellite display (ILI9341 — verified working).
+
+  VS Code / PlatformIO:
+    1. Open this folder (esp32_vocab_display) in VS Code / Cursor
+    2. Edit include/wifi_config.h  → 2.4 GHz SSID + password
+    3. PlatformIO: Build → Upload → Monitor (115200)
+
+  Pi must be on the SAME 2.4 GHz Wi-Fi and running vocab_app.py :5001
+*/
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ESPmDNS.h>
+#include <ArduinoOTA.h>
+#include <esp_task_wdt.h>
+#include <string.h>
+#include <TFT_eSPI.h>
+#include <SPI.h>
+#include <XPT2046_Touchscreen.h>
+#include <TJpg_Decoder.h>
+#include <driver/i2s.h>
+#include "AudioFileSourceHTTPStream.h"
+#include "AudioFileSourceBuffer.h"
+#include "AudioGeneratorWAV.h"
+#include "AudioOutputI2S.h"
+// FreeSans fonts come from TFT_eSPI when LOAD_GFXFF is enabled.
+
+#include "wifi_config.h"
+
+// Fast poll so live captions of the user's speech feel real-time.
+const uint32_t POLL_INTERVAL_MS = 60;
+const uint32_t WIFI_TIMEOUT_MS = 25000;
+const uint32_t TOUCH_DEBOUNCE_MS = 280;
+const size_t CAMERA_JPEG_MAX = 20 * 1024;
+
+// Touch controller (XPT2046). NOTE: its SPI clock is GPIO 25, which is also
+// DAC channel 1 — audio is therefore restricted to DAC channel 2 (GPIO 26,
+// the speaker) and touch SPI is re-initialised after each playback.
+#define XPT2046_CS 33
+#define XPT2046_IRQ 36
+#define XPT2046_SCK 25
+#define XPT2046_MOSI 32
+#define XPT2046_MISO 39
+
+TFT_eSPI tft = TFT_eSPI();
+TFT_eSprite contentSpr = TFT_eSprite(&tft);  // off-screen buffer → no caption blink
+bool contentSprOk = false;
+SPIClass touchSPI = SPIClass(VSPI);
+XPT2046_Touchscreen touch(XPT2046_CS, XPT2046_IRQ);
+uint32_t lastTouchMs = 0;
+
+String lastText = "";
+String lastState = "";
+uint32_t lastSpeakSeq = 0;
+bool usingFallbackIp = false;
+bool buttonsDrawn = false;
+bool onHotspot = false;  // joined the Pi's own hotspot instead of the router
+bool lastRecording = false;
+String lastButtonLabel = "";
+String cachedPiHost = PI_IP_FALLBACK;  // updated via mDNS after join (IP changes on hotspot)
+uint32_t lastPiResolveMs = 0;
+bool cameraMode = false;
+uint8_t *cameraJpegBuf = nullptr;  // camera frames now arrive over UART (IO22) from a XIAO ESP32S3
+
+bool servoTesting = false;  // true while waiting on the Pi's /test_servo call
+
+AudioGeneratorWAV *gWav = nullptr;
+AudioFileSourceHTTPStream *gHttp = nullptr;
+AudioFileSourceBuffer *gBuff = nullptr;
+AudioOutputI2S *gOut = nullptr;
+uint32_t speechStartMs = 0;
+const uint32_t SPEECH_MAX_MS = 30000;  // no clip is longer; bail out if stuck
+
+const uint16_t COLOR_BG = TFT_BLACK;
+const uint16_t COLOR_TEXT = TFT_WHITE;
+const uint16_t COLOR_IDLE = tft.color565(60, 60, 60);
+const uint16_t COLOR_THINKING = tft.color565(150, 150, 150);
+const uint16_t COLOR_ERROR = tft.color565(255, 120, 120);
+const uint16_t COLOR_PASS = tft.color565(80, 255, 120);
+const uint16_t COLOR_FAIL = tft.color565(255, 180, 60);
+const uint16_t COLOR_REVIEW = tft.color565(120, 180, 255);
+
+// Layout — keep text inside safe area; wrap whole words only.
+const int PAD_X = 14;
+const int PAD_Y = 12;
+const int HEADER_BODY_GAP = 8;
+const int BTN_MARGIN = 6;
+const int BTN_BAR_H = 50;
+const int BODY_LINE_H = 28;
+const int BODY_BASELINE = 22;
+const int MAX_CAPTION_LINES = 60;   // history the user can scroll through
+const int MAX_VISIBLE_LINES = 5;
+const uint32_t CAPTION_MIN_MS = 100;
+const int DRAG_THRESH_PX = 14;
+
+String pendingCaption = "";
+uint16_t pendingCaptionColor = COLOR_TEXT;
+bool pendingCaptionDirty = false;
+uint32_t lastCaptionPushMs = 0;
+
+// Scrollable caption history (wrapped lines).
+String captionLines[MAX_CAPTION_LINES];
+int captionLineCount = 0;
+int scrollOffset = 0;      // 0 = pinned to latest; higher = scrolled up into older text
+bool followLatest = true;  // auto-stick to bottom while new words arrive
+
+// Touch tracking (drag vs tap).
+bool touchDown = false;
+bool touchDragged = false;
+int touchStartX = 0, touchStartY = 0, touchLastY = 0;
+
+bool ensureContentSprite() {
+  if (contentSprOk) return true;
+  int h = tft.height() - BTN_BAR_H;
+  if (h < 40) h = 40;
+  contentSpr.setColorDepth(8);
+  if (!contentSpr.createSprite(tft.width(), h)) {
+    Serial.printf("sprite: alloc failed (need %dx%d)\n", tft.width(), h);
+    return false;
+  }
+  contentSprOk = true;
+  Serial.printf("sprite: %dx%d ok\n", tft.width(), h);
+  return true;
+}
+
+void useBodyFontOn(TFT_eSPI &d) {
+  d.setFreeFont(&FreeSans12pt7b);
+  d.setTextDatum(TL_DATUM);
+  d.setTextWrap(false);
+}
+
+void useButtonFont() {
+  // Same FreeSans family as body, smaller size — Listen/Stop stay identical.
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextWrap(false);
+}
+
+int contentWidth() {
+  return tft.width() - (PAD_X * 2);
+}
+
+int visibleLineCapacity() {
+  if (!ensureContentSprite()) return MAX_VISIBLE_LINES;
+  int y0 = PAD_Y + BODY_BASELINE;
+  int cap = (contentSpr.height() - y0) / BODY_LINE_H;
+  if (cap > MAX_VISIBLE_LINES) cap = MAX_VISIBLE_LINES;
+  if (cap < 1) cap = 1;
+  return cap;
+}
+
+int buildWrappedLines(TFT_eSPI &d, const String &text, int maxW, String *outLines, int maxOut) {
+  useBodyFontOn(d);
+  int count = 0;
+  int start = 0;
+  while (start <= (int)text.length() && count < maxOut) {
+    int nl = text.indexOf('\n', start);
+    String paragraph = (nl < 0) ? text.substring(start) : text.substring(start, nl);
+    start = (nl < 0) ? (int)text.length() + 1 : nl + 1;
+
+    if (paragraph.length() == 0) {
+      if (count < maxOut) outLines[count++] = "";
+      continue;
+    }
+
+    int ws = 0;
+    String line = "";
+    while (ws < (int)paragraph.length() && count < maxOut) {
+      while (ws < (int)paragraph.length() && paragraph[ws] == ' ') ws++;
+      if (ws >= (int)paragraph.length()) break;
+      int we = paragraph.indexOf(' ', ws);
+      if (we < 0) we = paragraph.length();
+      String word = paragraph.substring(ws, we);
+      ws = (we < (int)paragraph.length()) ? we + 1 : we;
+
+      String trial = line.length() ? line + " " + word : word;
+      if (d.textWidth(trial) <= maxW) {
+        line = trial;
+      } else {
+        if (line.length() > 0 && count < maxOut) {
+          outLines[count++] = line;
+          line = "";
+        }
+        while (d.textWidth(word) > maxW && word.length() > 1 && count < maxOut) {
+          int cut = word.length();
+          while (cut > 1 && d.textWidth(word.substring(0, cut)) > maxW) cut--;
+          outLines[count++] = word.substring(0, cut);
+          word = word.substring(cut);
+        }
+        line = word;
+      }
+    }
+    if (line.length() > 0 && count < maxOut) {
+      outLines[count++] = line;
+    }
+  }
+  return count;
+}
+
+void rebuildCaptionLines(const String &text) {
+  TFT_eSPI &d = contentSprOk ? (TFT_eSPI &)contentSpr : tft;
+  if (contentSprOk) useBodyFontOn(contentSpr);
+  else useBodyFontOn(tft);
+  captionLineCount = buildWrappedLines(d, text, contentWidth(), captionLines, MAX_CAPTION_LINES);
+  int vis = visibleLineCapacity();
+  int maxScroll = captionLineCount - vis;
+  if (maxScroll < 0) maxScroll = 0;
+  if (followLatest) {
+    scrollOffset = 0;
+  } else if (scrollOffset > maxScroll) {
+    scrollOffset = maxScroll;
+  }
+}
+
+void paintCaptionToSprite(const String &text, uint16_t color) {
+  if (!ensureContentSprite()) {
+    tft.fillRect(0, 0, tft.width(), tft.height() - BTN_BAR_H, COLOR_BG);
+    useBodyFontOn(tft);
+    tft.setTextColor(color, COLOR_BG);
+    tft.setCursor(PAD_X, PAD_Y + BODY_BASELINE);
+    tft.print(text.substring(0, 80));
+    return;
+  }
+
+  rebuildCaptionLines(text);
+
+  contentSpr.fillSprite(TFT_BLACK);
+  useBodyFontOn(contentSpr);
+  contentSpr.setTextColor(color, TFT_BLACK);
+
+  int vis = visibleLineCapacity();
+  int maxScroll = captionLineCount - vis;
+  if (maxScroll < 0) maxScroll = 0;
+  if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+  if (scrollOffset < 0) scrollOffset = 0;
+
+  // first = start of window; scrollOffset 0 pins to the end (latest lines).
+  int first = captionLineCount - vis - scrollOffset;
+  if (first < 0) first = 0;
+
+  int y0 = PAD_Y + BODY_BASELINE;
+  int cy = y0;
+  int end = first + vis;
+  if (end > captionLineCount) end = captionLineCount;
+  for (int i = first; i < end; i++) {
+    contentSpr.setCursor(PAD_X, cy);
+    contentSpr.print(captionLines[i]);
+    cy += BODY_LINE_H;
+  }
+
+  // Subtle scroll affordance when more text exists above/below.
+  contentSpr.setTextFont(2);
+  contentSpr.setTextColor(tft.color565(120, 120, 120), TFT_BLACK);
+  contentSpr.setTextDatum(TR_DATUM);
+  if (first > 0) {
+    contentSpr.drawString("^", contentSpr.width() - 6, 4);
+  }
+  if (scrollOffset > 0) {
+    contentSpr.drawString("v", contentSpr.width() - 6, contentSpr.height() - 14);
+  }
+  contentSpr.setTextDatum(TL_DATUM);
+
+  contentSpr.pushSprite(0, 0);
+}
+
+void flushPendingCaption(bool force = false) {
+  if (!pendingCaptionDirty) return;
+  uint32_t now = millis();
+  if (!force && (now - lastCaptionPushMs) < CAPTION_MIN_MS) return;
+  pendingCaptionDirty = false;
+  lastCaptionPushMs = now;
+  paintCaptionToSprite(pendingCaption, pendingCaptionColor);
+}
+
+void queueCaption(const String &text, uint16_t color) {
+  // New live text: if user hasn't scrolled away, keep following the latest lines.
+  if (followLatest) scrollOffset = 0;
+  pendingCaption = text;
+  pendingCaptionColor = color;
+  pendingCaptionDirty = true;
+  flushPendingCaption(false);
+}
+
+void repaintCaptionNow() {
+  if (pendingCaption.length() == 0 && lastText.length() > 0) {
+    paintCaptionToSprite(lastText, pendingCaptionColor);
+  } else if (pendingCaption.length() > 0) {
+    paintCaptionToSprite(pendingCaption, pendingCaptionColor);
+  }
+}
+
+int drawWordWrapped(int x, int y, int maxW, const String &text, uint16_t color) {
+  (void)x; (void)y; (void)maxW;
+  followLatest = true;
+  scrollOffset = 0;
+  paintCaptionToSprite(text, color);
+  return y + MAX_VISIBLE_LINES * BODY_LINE_H;
+}
+
+void drawMessage(const String &text, uint16_t color, const String &state);
+void drawButtons();
+void pollDisplayState();
+void handleTouch();
+void pollAudio();
+void initAudio();
+void initTouch();
+void setupOta();
+void stopSpeech();
+void playSpeechFromPi();
+void fireListenButton();
+void fireCameraButton();
+void fireServoButton();
+bool readNextCameraFrame();
+void drawCameraDebugOverlay();
+bool tjpgOutput(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bitmap);
+String extractJsonString(const String &json, const String &key);
+int extractJsonInt(const String &json, const String &key);
+String piBaseUrl();
+bool refreshPiAddress(bool force = false);
+bool connectWifi();
+
+void forceBacklightOn() {
+  // Verified on this board: backlight FET on GPIO 27; some CYDs also use 21.
+  pinMode(27, OUTPUT);
+  digitalWrite(27, HIGH);
+  pinMode(21, OUTPUT);
+  digitalWrite(21, HIGH);
+}
+
+void setup() {
+  // Reboot automatically if the main loop ever wedges (e.g. a dead audio
+  // stream) — the board must recover on its own, it has no reset button
+  // within reach once mounted.
+  esp_task_wdt_init(45, true);
+  esp_task_wdt_add(NULL);
+
+  Serial.begin(115200);
+  delay(300);
+  Serial.println();
+  Serial.println("=== CYD vocab display ===");
+  Serial.printf("WiFi SSID target: %s\n", WIFI_SSID);
+  Serial.println("Note: ESP32 is 2.4 GHz only (not 5 GHz).");
+
+  // XIAO ESP32S3 camera feed arrives here -- receive-only, TX pin unused
+  // (this board never sends anything back).
+  Serial2.begin(921600, SERIAL_8N1, 22, -1);  // reliable over jumper wires; 3Mbps caused frame corruption
+
+  forceBacklightOn();
+
+  tft.init();
+  tft.setRotation(1);  // landscape; try 3 if upside down
+  forceBacklightOn();
+
+  // Short splash (less current spike than long full-bright fills)
+  tft.fillScreen(TFT_RED);
+  delay(200);
+  tft.fillScreen(TFT_GREEN);
+  delay(200);
+  tft.fillScreen(COLOR_BG);
+  ensureContentSprite();
+  forceBacklightOn();
+
+  TJpgDec.setJpgScale(1);
+  TJpgDec.setSwapBytes(true);
+  TJpgDec.setCallback(tjpgOutput);
+  if (cameraJpegBuf == nullptr) {
+    cameraJpegBuf = (uint8_t *)malloc(CAMERA_JPEG_MAX);
+  }
+
+  initTouch();
+
+  if (String(WIFI_SSID).startsWith("FILL_ME_IN")) {
+    drawMessage("Wi-Fi isn't set up yet\n\nAdd your network details,\nthen update me.", COLOR_ERROR, "error");
+    Serial.println("ERROR: fill in include/wifi_config.h before use");
+    return;
+  }
+
+  drawMessage("Hello!\nConnecting to Wi-Fi...", TFT_CYAN, "idle");
+
+  if (connectWifi()) {
+    Serial.println("WiFi OK: " + WiFi.localIP().toString());
+    MDNS.begin("esp32-vocab-display");
+    refreshPiAddress(true);
+    setupOta();
+    initAudio();
+    forceBacklightOn();
+    drawMessage("Connected!\nGetting ready...", TFT_CYAN, "idle");
+  } else {
+    Serial.println("WiFi FAILED");
+    drawMessage("I can't reach Wi-Fi\n\nCheck the network,\nI'll keep trying.", COLOR_ERROR, "error");
+  }
+}
+
+void loop() {
+  esp_task_wdt_reset();
+
+  // Keep backlight asserted; some boards drop it after WiFi radio activity.
+  static uint32_t lastBl = 0;
+  if (millis() - lastBl > 2000) {
+    lastBl = millis();
+    forceBacklightOn();
+  }
+
+  if (WiFi.status() != WL_CONNECTED) {
+    static uint32_t lastAttempt = 0;
+    if (millis() - lastAttempt > 8000) {
+      lastAttempt = millis();
+      drawMessage("Reconnecting\nto Wi-Fi...", TFT_YELLOW, "thinking");
+      if (connectWifi()) {
+        Serial.println("WiFi OK: " + WiFi.localIP().toString());
+        MDNS.begin("esp32-vocab-display");
+        setupOta();
+        initAudio();
+        forceBacklightOn();
+        drawMessage("Connected!\nGetting ready...", TFT_CYAN, "idle");
+        usingFallbackIp = false;
+        lastText = "";
+        lastState = "";
+      } else {
+        drawMessage("Wi-Fi trouble\n\nCheck my power cable,\nI'll keep trying.", COLOR_ERROR, "error");
+      }
+    }
+    delay(200);
+    return;
+  }
+
+  // While speaking, dedicate the loop to audio — a blocking HTTP poll or
+  // screen redraw here starves the DAC and causes crackling.
+  if (gWav && gWav->isRunning()) {
+    if (millis() - speechStartMs > SPEECH_MAX_MS) {
+      Serial.println("audio: playback watchdog fired, stopping");
+      stopSpeech();
+    } else {
+      pollAudio();
+      return;
+    }
+  }
+
+  ArduinoOTA.handle();
+
+  // Touch first — never let a slow display poll make the button feel dead.
+  handleTouch();
+
+  if (cameraMode) {
+    // The XIAO free-runs over UART regardless of mode; just decode+draw
+    // whatever's arrived on IO22.
+    readNextCameraFrame();
+    drawCameraDebugOverlay();  // TEMP -- remove once the feed is confirmed working
+    return;
+  }
+
+  flushPendingCaption(false);
+
+  static uint32_t lastPoll = 0;
+  uint32_t now = millis();
+  if (now - lastPoll >= POLL_INTERVAL_MS) {
+    lastPoll = now;
+    pollDisplayState();
+  }
+  flushPendingCaption(false);
+  pollAudio();
+}
+
+bool tryNetwork(const char *ssid, const char *password, uint32_t timeoutMs) {
+  Serial.printf("wifi: trying %s\n", ssid);
+  WiFi.disconnect(true, true);
+  delay(200);
+  WiFi.begin(ssid, password);
+  uint32_t startMs = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - startMs < timeoutMs) {
+    delay(300);
+    Serial.print(".");
+    forceBacklightOn();
+  }
+  Serial.println();
+  return WiFi.status() == WL_CONNECTED;
+}
+
+bool connectWifi() {
+  // Let 5V rail settle (important when powered from Pi USB).
+  delay(1500);
+
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  // Lower TX power reduces brownouts on weak USB supplies.
+  WiFi.setTxPower(WIFI_POWER_11dBm);
+
+  // 1) iPhone hotspot (Akash-2G)  2) Pi's own VocabRobot AP when offline
+  const uint32_t slice = WIFI_TIMEOUT_MS / 2;
+  if (tryNetwork(WIFI_SSID, WIFI_PASSWORD, slice)) {
+    onHotspot = false;
+    return true;
+  }
+  if (tryNetwork(HOTSPOT_SSID, HOTSPOT_PASSWORD, slice)) {
+    onHotspot = true;
+    Serial.println("wifi: connected to Pi hotspot");
+    return true;
+  }
+  return false;
+}
+
+bool refreshPiAddress(bool force) {
+  if (onHotspot) {
+    cachedPiHost = HOTSPOT_PI_IP;
+    usingFallbackIp = false;
+    return true;
+  }
+  // Cache the resolved IP so every poll stays fast; re-resolve periodically
+  // (and on demand) so roaming to an iPhone hotspot still finds the Pi.
+  if (!force && cachedPiHost.length() > 0 && (millis() - lastPiResolveMs) < 20000) {
+    return true;
+  }
+  lastPiResolveMs = millis();
+
+  IPAddress ip = MDNS.queryHost("akash", 1500);
+  if (ip != IPAddress(0, 0, 0, 0)) {
+    cachedPiHost = ip.toString();
+    usingFallbackIp = false;
+    Serial.printf("pi: mDNS akash -> %s\n", cachedPiHost.c_str());
+    return true;
+  }
+
+  if (cachedPiHost.length() == 0) {
+    cachedPiHost = PI_IP_FALLBACK;
+  }
+  usingFallbackIp = true;
+  Serial.printf("pi: mDNS miss, using %s\n", cachedPiHost.c_str());
+  return false;
+}
+
+String piBaseUrl() {
+  refreshPiAddress(false);
+  return "http://" + cachedPiHost + ":" + String(PI_PORT);
+}
+
+void initAudio() {
+  if (gOut) return;
+  gOut = new AudioOutputI2S(0, AudioOutputI2S::INTERNAL_DAC);
+  gOut->SetGain(1.0);
+  gWav = new AudioGeneratorWAV();
+  Serial.println("audio: internal DAC, speaker on GPIO 26");
+}
+
+void initTouch() {
+  touchSPI.end();
+  touchSPI.begin(XPT2046_SCK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
+  touch.begin(touchSPI);
+  touch.setRotation(1);
+}
+
+void setupOta() {
+  ArduinoOTA.setHostname("esp32-vocab-display");
+  ArduinoOTA.onStart([]() {
+    stopSpeech();
+    drawMessage("Updating\nmy software...", TFT_YELLOW, "thinking");
+  });
+  ArduinoOTA.onEnd([]() {
+    drawMessage("All updated!\nRestarting...", COLOR_PASS, "idle");
+  });
+  ArduinoOTA.onProgress([](unsigned int, unsigned int) {
+    esp_task_wdt_reset();  // flashing takes longer than the watchdog window
+  });
+  ArduinoOTA.onError([](ota_error_t error) {
+    Serial.printf("OTA error: %u\n", error);
+    drawMessage("Update didn't finish\n\nI'll keep working\nas I was.", COLOR_ERROR, "error");
+  });
+  ArduinoOTA.begin();
+  Serial.println("OTA ready (esp32-vocab-display.local)");
+}
+
+void stopSpeech() {
+  if (gWav && gWav->isRunning()) gWav->stop();
+  if (gBuff) {
+    delete gBuff;
+    gBuff = nullptr;
+  }
+  if (gHttp) {
+    delete gHttp;
+    gHttp = nullptr;
+  }
+  initTouch();
+}
+
+void playSpeechFromPi() {
+  stopSpeech();
+  String url = piBaseUrl() + "/speech.wav";
+  Serial.println("audio: fetch " + url);
+  gHttp = new AudioFileSourceHTTPStream(url.c_str());
+  gBuff = new AudioFileSourceBuffer(gHttp, 16384);
+  speechStartMs = millis();
+  if (!gWav->begin(gBuff, gOut)) {
+    Serial.println("audio: WAV begin failed");
+    stopSpeech();
+    initTouch();
+    return;
+  }
+  // Keep DAC channel 1 (GPIO 25) free — it's the touch controller's SPI clock.
+  i2s_set_dac_mode(I2S_DAC_CHANNEL_LEFT_EN);
+}
+
+void pollAudio() {
+  if (gWav && gWav->isRunning()) {
+    if (!gWav->loop()) {
+      gWav->stop();
+      if (gBuff) {
+        delete gBuff;
+        gBuff = nullptr;
+      }
+      if (gHttp) {
+        delete gHttp;
+        gHttp = nullptr;
+      }
+      initTouch();  // GPIO 25 was in DAC mode during playback
+    }
+  }
+}
+
+void pollDisplayState() {
+  HTTPClient http;
+  http.setConnectTimeout(400);
+  http.setTimeout(500);
+  String url = piBaseUrl() + "/display_state";
+  http.begin(url);
+  int code = http.GET();
+
+  if (code != 200) {
+    http.end();
+    // Pi may have a new DHCP address after switching networks.
+    static uint32_t lastFailResolve = 0;
+    if (millis() - lastFailResolve > 5000) {
+      lastFailResolve = millis();
+      refreshPiAddress(true);
+    }
+    return;
+  }
+
+  String body = http.getString();
+  http.end();
+
+  String text = extractJsonString(body, "text");
+  String state = extractJsonString(body, "state");
+  bool recording = extractJsonInt(body, "recording") != 0;
+  int speakSeq = extractJsonInt(body, "speak_seq");
+  if (speakSeq > (int)lastSpeakSeq) {
+    lastSpeakSeq = (uint32_t)speakSeq;
+    playSpeechFromPi();
+  } else if (speakSeq < (int)lastSpeakSeq) {
+    // Pi app restarted and its counter reset — resync without playing.
+    lastSpeakSeq = (uint32_t)speakSeq;
+  }
+
+  if (recording != lastRecording) {
+    lastRecording = recording;
+    drawButtons();
+  }
+
+  if (text == lastText && state == lastState) return;
+
+  lastText = text;
+  lastState = state;
+
+  uint16_t color = COLOR_TEXT;
+  if (state == "idle") color = COLOR_IDLE;
+  else if (state == "thinking") color = COLOR_THINKING;
+  else if (state == "error") color = COLOR_ERROR;
+  else if (state == "pass") color = COLOR_PASS;
+  else if (state == "fail") color = COLOR_FAIL;
+  else if (state == "review") color = COLOR_REVIEW;
+  else if (state == "new") color = COLOR_REVIEW;
+  else if (state == "heard") color = tft.color565(100, 200, 255);
+  else if (state == "live") color = tft.color565(100, 200, 255);
+
+  drawMessage(text, color, state);
+}
+
+String extractJsonString(const String &json, const String &key) {
+  String needle = "\"" + key + "\":\"";
+  int start = json.indexOf(needle);
+  if (start < 0) return "";
+  start += needle.length();
+  int end = json.indexOf("\"", start);
+  if (end < 0) return "";
+  String value = json.substring(start, end);
+  value.replace("\\n", "\n");
+  value.replace("\\\"", "\"");
+  return value;
+}
+
+int extractJsonInt(const String &json, const String &key) {
+  String needle = "\"" + key + "\":";
+  int start = json.indexOf(needle);
+  if (start < 0) return 0;
+  start += needle.length();
+  while (start < (int)json.length() && json[start] == ' ') start++;
+  int end = start;
+  while (end < (int)json.length() && (isDigit(json[end]) || json[end] == '-')) end++;
+  if (end == start) return 0;
+  return json.substring(start, end).toInt();
+}
+
+void drawButtons() {
+  bool recording = lastRecording;
+  int by = tft.height() - BTN_BAR_H + BTN_MARGIN;
+  int bh = BTN_BAR_H - (BTN_MARGIN * 2);
+  if (by + bh > tft.height() - 2) bh = tft.height() - 2 - by;
+  if (bh < 26) bh = 26;
+  int gap = 6;
+  int bw = (tft.width() - (BTN_MARGIN * 2) - gap * 2) / 3;
+
+  // Left: Listen / Stop (disabled look while camera is open)
+  uint16_t leftFill;
+  String leftLabel;
+  if (cameraMode) {
+    leftFill = tft.color565(45, 45, 45);
+    leftLabel = "Listen";
+  } else if (recording) {
+    leftFill = tft.color565(160, 50, 50);
+    leftLabel = "Stop";
+  } else {
+    leftFill = tft.color565(30, 90, 160);
+    leftLabel = "Listen";
+  }
+  tft.fillRoundRect(BTN_MARGIN, by, bw, bh, 8, leftFill);
+  useButtonFont();
+  tft.setTextColor(TFT_WHITE, leftFill);
+  tft.drawString(leftLabel, BTN_MARGIN + bw / 2, by + bh / 2);
+
+  // Middle: Camera / Close
+  uint16_t midFill = cameraMode ? tft.color565(160, 50, 50) : tft.color565(40, 120, 70);
+  String midLabel = cameraMode ? "Close" : "Camera";
+  int mx = BTN_MARGIN + bw + gap;
+  tft.fillRoundRect(mx, by, bw, bh, 8, midFill);
+  tft.setTextColor(TFT_WHITE, midFill);
+  tft.drawString(midLabel, mx + bw / 2, by + bh / 2);
+
+  // Right: Servo test (disabled look while camera is open or mid-test)
+  uint16_t rightFill = (cameraMode || servoTesting) ? tft.color565(45, 45, 45)
+                                                     : tft.color565(150, 110, 30);
+  String rightLabel = "Servo";
+  int rx = mx + bw + gap;
+  tft.fillRoundRect(rx, by, bw, bh, 8, rightFill);
+  tft.setTextColor(TFT_WHITE, rightFill);
+  tft.drawString(rightLabel, rx + bw / 2, by + bh / 2);
+
+  tft.setTextDatum(TL_DATUM);
+  lastButtonLabel = leftLabel + "/" + midLabel + "/" + rightLabel;
+  buttonsDrawn = true;
+}
+
+// The XIAO now sends HQVGA (240x176) natively -- close enough to the
+// display's content area that no software upscaling is needed. (2x-
+// upscaling a smaller QQVGA source was tried and looked blocky/blurry
+// with no real detail gained, plus cost 4x the SPI push time.)
+bool tjpgOutput(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bitmap) {
+  // Keep decoded tiles inside the content area (above the button bar).
+  int maxY = tft.height() - BTN_BAR_H;
+  if (y >= maxY) return 1;
+  if ((int)y + (int)h > maxY) {
+    h = (uint16_t)(maxY - y);
+  }
+  if (h == 0 || w == 0) return 1;
+  tft.pushImage(x, y, w, h, bitmap);
+  return 1;
+}
+
+// Reads one JPEG frame from the XIAO ESP32S3 over UART (IO22). Wire format:
+// 0xAA 0x55 sync, 4-byte big-endian length, then that many JPEG bytes.
+// The XIAO free-runs continuously (this link is one-directional -- there's
+// no way to tell it to start/stop), so this just hunts for the sync marker
+// and drains whatever's arrived. If more frames are already queued up by
+// the time one finishes, we're behind real-time -- skip those and jump to
+// the freshest one instead of letting display lag grow, bounded so a big
+// backlog can't starve other loop() work.
+// TEMP diagnostics -- shown on-screen in camera mode so we can see what's
+// happening without a USB/serial connection to this board.
+uint32_t camDbgBytes = 0;
+uint32_t camDbgFrames = 0;
+uint32_t camDbgErrors = 0;
+String camDbgLastErr = "none yet";
+
+bool readNextCameraFrame() {
+  if (cameraJpegBuf == nullptr) return false;
+
+  const int MAX_SKIP = 3;
+  size_t got = 0;
+  for (int skip = 0; skip <= MAX_SKIP; skip++) {
+    uint32_t start = millis();
+    int syncState = 0;
+    while (syncState < 2) {
+      if (millis() - start > 1500) {
+        camDbgErrors++;
+        camDbgLastErr = "sync timeout (no bytes)";
+        return false;  // nothing arriving
+      }
+      if (!Serial2.available()) {
+        delay(1);
+        continue;
+      }
+      uint8_t b = Serial2.read();
+      camDbgBytes++;
+      if (syncState == 0) {
+        syncState = (b == 0xAA) ? 1 : 0;
+      } else {
+        syncState = (b == 0x55) ? 2 : (b == 0xAA ? 1 : 0);
+      }
+    }
+
+    uint8_t lenBytes[4];
+    size_t lenGot = 0;
+    start = millis();
+    while (lenGot < 4) {
+      if (millis() - start > 1000) {
+        camDbgErrors++;
+        camDbgLastErr = "length-byte timeout";
+        return false;
+      }
+      if (Serial2.available()) {
+        lenBytes[lenGot++] = Serial2.read();
+        camDbgBytes++;
+      } else {
+        delay(1);
+      }
+    }
+    uint32_t frameLen = ((uint32_t)lenBytes[0] << 24) | ((uint32_t)lenBytes[1] << 16) |
+                        ((uint32_t)lenBytes[2] << 8) | lenBytes[3];
+    if (frameLen == 0 || frameLen > CAMERA_JPEG_MAX) {
+      camDbgErrors++;
+      camDbgLastErr = "bad length " + String(frameLen);
+      Serial.printf("camera: bad frame length %u -- resyncing\n", (unsigned)frameLen);
+      continue;  // hunt for the next sync marker instead of bailing out
+    }
+
+    got = 0;
+    start = millis();
+    while (got < frameLen) {
+      if (millis() - start > 2000) {
+        camDbgErrors++;
+        camDbgLastErr = "payload timeout " + String(got) + "/" + String(frameLen);
+        return false;
+      }
+      size_t avail = Serial2.available();
+      if (avail) {
+        size_t n = Serial2.readBytes(cameraJpegBuf + got, min(avail, (size_t)frameLen - got));
+        got += n;
+        camDbgBytes += n;
+      } else {
+        delay(1);
+      }
+    }
+
+    if (skip < MAX_SKIP && Serial2.available() > 512) {
+      continue;  // already behind -- discard this one, grab the next
+    }
+    break;
+  }
+
+  camDbgFrames++;
+  TJpgDec.drawJpg(0, 0, cameraJpegBuf, got);
+  return true;
+}
+
+// Only draws when frames aren't coming through -- during normal operation
+// this cost nothing extra (the SPI text draw was itself slow enough to
+// disrupt the UART timing when it ran every frame).
+void drawCameraDebugOverlay() {
+  if (camDbgFrames > 0) return;  // it's working -- stay out of the way
+  static uint32_t lastDrawMs = 0;
+  if (millis() - lastDrawMs < 500) return;
+  lastDrawMs = millis();
+  String line1 = "bytes:" + String(camDbgBytes) + " frames:" + String(camDbgFrames) +
+                 " err:" + String(camDbgErrors);
+  tft.fillRect(0, 0, tft.width(), 34, TFT_BLACK);
+  tft.setTextDatum(TL_DATUM);
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+  tft.setCursor(4, 4);
+  tft.drawString(line1, 4, 4);
+  tft.drawString(camDbgLastErr, 4, 18);
+}
+
+void fireCameraButton() {
+  static uint32_t lastCamBtnMs = 0;
+  if (millis() - lastCamBtnMs < 400) return;
+  lastCamBtnMs = millis();
+
+  if (cameraMode) {
+    cameraMode = false;
+    drawButtons();
+    drawMessage("Ready\n\nTap Listen\nto speak", COLOR_IDLE, "idle");
+    lastText = "";
+    lastState = "";
+    return;
+  }
+
+  // Entering camera mode — stop listening first if needed.
+  if (lastRecording) {
+    lastRecording = false;
+    HTTPClient httpStop;
+    httpStop.setConnectTimeout(400);
+    httpStop.setTimeout(600);
+    httpStop.begin(piBaseUrl() + "/stop_listen");
+    httpStop.POST("");
+    httpStop.end();
+  }
+  stopSpeech();
+
+  // Video now comes straight from the XIAO ESP32S3 over UART (IO22) --
+  // it free-runs continuously, so there's nothing to start/stop on the Pi.
+  cameraMode = true;
+  camDbgBytes = 0;
+  camDbgFrames = 0;
+  camDbgErrors = 0;
+  camDbgLastErr = "none yet";
+  pendingCaptionDirty = false;
+  tft.fillRect(0, 0, tft.width(), tft.height() - BTN_BAR_H, COLOR_BG);
+  drawButtons();
+}
+
+// The SG90 is wired to the Pi's GPIO, not this board -- so the Servo button
+// just asks the Pi to run its sweep test and reports back what happened,
+// the same pattern as the Camera button's /start_camera call.
+void fireServoButton() {
+  static uint32_t lastServoBtnMs = 0;
+  if (millis() - lastServoBtnMs < 400 || servoTesting) return;
+  lastServoBtnMs = millis();
+  servoTesting = true;
+  drawButtons();
+
+  drawMessage("Servo test\n\nAsking the Pi to sweep\nthe servo (GPIO18)...", COLOR_THINKING, "thinking");
+
+  HTTPClient http;
+  http.setConnectTimeout(800);
+  http.setTimeout(4000);
+  http.begin(piBaseUrl() + "/test_servo");
+  int code = http.POST("");
+  String body = http.getString();
+  http.end();
+  Serial.printf("touch: Servo -> HTTP %d: %s\n", code, body.c_str());
+
+  if (code == 200) {
+    drawMessage(
+        "Servo test done\n\nDid the arm move?\nWired to Pi GPIO18",
+        COLOR_PASS, "pass");
+  } else {
+    drawMessage(
+        "Servo test failed\n\nCheck the Pi's servo_control\nmodule / GPIO18 wiring.",
+        COLOR_ERROR, "error");
+  }
+  delay(1800);
+  servoTesting = false;
+  drawButtons();
+  drawMessage("Ready\n\nTap Listen\nto speak", COLOR_IDLE, "idle");
+  lastText = "";
+  lastState = "";
+}
+
+void fireListenButton() {
+  static uint32_t lastBtnMs = 0;
+  if (millis() - lastBtnMs < 400) return;
+  lastBtnMs = millis();
+
+  if (cameraMode) return;  // Listen disabled while streaming
+
+  bool stopping = lastRecording;
+  lastRecording = !stopping;
+  drawButtons();
+  if (stopping) {
+    followLatest = true;
+    scrollOffset = 0;
+    drawMessage("Stopping...", COLOR_REVIEW, "live");
+  } else {
+    followLatest = true;
+    scrollOffset = 0;
+    drawMessage("Listening...", COLOR_REVIEW, "live");
+  }
+  lastText = "";
+  lastState = "live";
+
+  HTTPClient http;
+  http.setConnectTimeout(400);
+  http.setTimeout(600);
+  http.begin(piBaseUrl() + (stopping ? "/stop_listen" : "/start_listen"));
+  int code = http.POST("");
+  http.end();
+  Serial.printf("touch: %s -> HTTP %d\n", stopping ? "Stop" : "Listen", code);
+
+  if (!stopping && code != 200) {
+    lastRecording = false;
+    drawButtons();
+    drawMessage("Ready\n\nTap Listen\nto speak", COLOR_IDLE, "idle");
+    lastText = "";
+  }
+}
+
+void handleTouch() {
+  bool pressed = touch.touched();
+  if (!pressed) {
+    if (touchDown && !touchDragged) {
+      // Tap (not a drag): button bar — Listen | Camera | Servo, thirds.
+      if (touchStartY >= (int)tft.height() - BTN_BAR_H - 8) {
+        int third = tft.width() / 3;
+        if (touchStartX < third) {
+          fireListenButton();
+        } else if (touchStartX < third * 2) {
+          fireCameraButton();
+        } else {
+          fireServoButton();
+        }
+      }
+    }
+    touchDown = false;
+    touchDragged = false;
+    return;
+  }
+
+  TS_Point p = touch.getPoint();
+  int x = map(p.x, 200, 3700, 0, tft.width());
+  int y = map(p.y, 240, 3800, 0, tft.height());
+  x = constrain(x, 0, tft.width() - 1);
+  y = constrain(y, 0, tft.height() - 1);
+
+  if (!touchDown) {
+    touchDown = true;
+    touchDragged = false;
+    touchStartX = x;
+    touchStartY = y;
+    touchLastY = y;
+    return;
+  }
+
+  // Button-bar taps don't compete with any drag gesture (only the caption
+  // area above scrolls), and resistive touch panels are noisy enough near
+  // the screen edges that ordinary finger jitter during a tap can exceed a
+  // tight threshold and get misclassified as a drag -- which then
+  // suppresses the button press entirely. Much more tolerance there.
+  bool startedInButtonBar = touchStartY >= (int)tft.height() - BTN_BAR_H - 8;
+  int dragThresh = startedInButtonBar ? DRAG_THRESH_PX * 3 : DRAG_THRESH_PX;
+
+  int totalDy = y - touchStartY;
+  if (abs(totalDy) >= dragThresh || abs(x - touchStartX) >= dragThresh) {
+    touchDragged = true;
+  }
+
+  // Drag on the caption area to scroll history (not in camera mode).
+  if (!cameraMode && touchDragged && touchStartY < (int)tft.height() - BTN_BAR_H) {
+    int dy = y - touchLastY;
+    if (abs(dy) >= BODY_LINE_H / 2) {
+      int steps = dy / (BODY_LINE_H / 2);
+      // Finger moves down → reveal older lines above → increase scrollOffset.
+      scrollOffset += steps;
+      int vis = visibleLineCapacity();
+      int maxScroll = captionLineCount - vis;
+      if (maxScroll < 0) maxScroll = 0;
+      if (scrollOffset < 0) scrollOffset = 0;
+      if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+      followLatest = (scrollOffset == 0);
+      touchLastY = y;
+      repaintCaptionNow();
+    }
+  }
+}
+
+void drawMessage(const String &text, uint16_t color, const String &state) {
+  forceBacklightOn();
+
+  // Live captions: compose off-screen, blit once (no blink).
+  if (state == "live" || state == "pass" || state == "heard") {
+    queueCaption(text, color);
+    if (!buttonsDrawn) drawButtons();
+    return;
+  }
+
+  // Non-live screens: still use the sprite so Ready/errors don't flash either.
+  pendingCaptionDirty = false;
+  followLatest = true;
+  scrollOffset = 0;
+  String shown = text;
+  int split = text.indexOf("\n\n");
+  if (split > 0) {
+    // Prefer the body for Ready-style two-part messages; keep header+body.
+    shown = text;
+  }
+  paintCaptionToSprite(shown, color);
+  drawButtons();  // always redraw button after sprite (sprite covers content only)
+}
