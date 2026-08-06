@@ -1325,11 +1325,28 @@ def _learning_listen_worker(word_id: str, session_stop: threading.Event) -> None
 @app.route("/learning/word")
 def learning_word():
     """Current word to teach: due review takes priority over a fresh word,
-    same policy _compute_pending() already uses for Testing/browser UIs."""
+    same policy _compute_pending() already uses for Testing/browser UIs.
+
+    ?force=1: bypass CYCLE_INTERVAL_SEC's normal pacing and hand back the
+    next undelivered word immediately, regardless of when the last one
+    went out. Entering Learning Mode is meant to show a word within ~10s
+    every time (not just the very first time this progress.json is ever
+    used) -- without this, that only worked once, since _compute_pending's
+    own "first_time" fast-path gets consumed the first time anything calls
+    it (including, as it turns out, curl testing during development)."""
     with _lock:
         now = time.time()
         due_review, new_words = _compute_pending(_progress, now)
         word = due_review or (new_words[0] if new_words else None)
+        if not word and request.values.get("force") == "1":
+            undelivered = [w for w in _word_bank if w["id"] not in _progress["delivered_ids"]]
+            if undelivered:
+                word = undelivered[0]
+                _progress["delivered_ids"].append(word["id"])
+                _ensure_word_progress(_progress, word["id"], now)
+                _progress["last_cycle_at"] = now
+                _progress["session"]["learned"] += 1
+                _save_progress(_progress)
     if not word:
         return jsonify(ok=False, error="no word available"), 404
     return jsonify(

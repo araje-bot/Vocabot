@@ -25,6 +25,7 @@
 #include "AudioFileSourceBuffer.h"
 #include "AudioGeneratorWAV.h"
 #include "AudioOutputI2S.h"
+#include <time.h>  // NTP clock for Learning Mode's idle screen
 // FreeSans fonts (including FreeSansBold24pt7b, used for the splash logo)
 // come bundled via TFT_eSPI's own gfxfont.h when LOAD_GFXFF is enabled --
 // an explicit #include here causes a duplicate-definition build error.
@@ -343,8 +344,11 @@ void drawModeSelectScreen();
 AppScreen waitForModeSelection();
 bool readTap(int &outX, int &outY);
 void enterTestingMode();
-void drawLearningPlaceholder();
+void enterLearningMode();
 void goHome();
+void serviceLearningMode();
+void setupNtp();
+void drawClock();
 
 void forceBacklightOn() {
   // Verified on this board: backlight FET on GPIO 27; some CYDs also use 21.
@@ -550,20 +554,508 @@ void enterTestingMode() {
   drawMessage("Connected!\nGetting ready...", TFT_CYAN, "idle");
 }
 
-// Placeholder until the real learning-mode experience is designed.
-void drawLearningPlaceholder() {
-  currentScreen = SCREEN_LEARNING;
+// ============================================================================
+// LEARNING MODE
+// ============================================================================
+// A clock that periodically turns into a short vocabulary-practice
+// sequence: show a word (with synonyms + an example) -> speak it on tap ->
+// countdown -> listen to a practice sentence -> quick feedback -> back to
+// the clock. Talks to the Pi's /learning/* endpoints (see vocab_app.py).
+//
+// Every phase here is either touch-driven or timer-driven with a bounded
+// timeout -- deliberately, after LP_CLOCK's predecessor (the old "Coming
+// soon" placeholder) turned out to be a dead end with no way off it except
+// a power cycle. No phase in this state machine should be able to hang
+// forever.
+
+enum LearnPhase {
+  LP_CLOCK,          // idle; polls the Pi for the next word
+  LP_WORD_BIG,       // word alone, huge, centered -- brief beat before settling
+  LP_WORD_SETTLED,   // word top-left + synonyms + example + speaker icon
+  LP_SPEAKING,       // TTS playing; then a pause; then the countdown
+  LP_LISTENING,      // recording the practice sentence, live captions
+  LP_FEEDBACK,       // pass/fail feedback shown
+};
+LearnPhase learnPhase = LP_CLOCK;
+uint32_t learnPhaseStartMs = 0;
+bool learnRetryPending = false;  // true = LP_CLOCK is a 2min retry wait, not idle polling
+
+String learnWordId, learnWord, learnPos, learnSyn1, learnSyn2, learnExample;
+String learnFeedbackText;
+bool learnFeedbackPassed = false;
+String learnHeardText;  // live captions during LP_LISTENING
+
+const uint32_t LEARN_WORD_POLL_MS = 2000;       // idle-clock: how often to check for a word
+const uint32_t LEARN_FORCE_AFTER_MS = 8000;     // ...and force one if nothing's due by then
+const uint32_t LEARN_RETRY_MS = 120000;         // 2min: word-screen<->clock nag loop
+const uint32_t LEARN_BIG_WORD_MS = 1400;        // how long the word sits big/centered
+const uint32_t LEARN_POST_SPEECH_WAIT_MS = 13000;
+const uint32_t LEARN_COUNTDOWN_STEP_MS = 800;
+const uint32_t LEARN_PRE_FEEDBACK_WAIT_MS = 3500;
+const uint32_t LEARN_FEEDBACK_HOLD_MS = 10000;
+
+// Fixed UTC+3 (EEST, matching this deployment) -- no automatic DST
+// transition. Simplest reliable option for a single known location;
+// revisit with configTzTime() and a POSIX TZ string if this robot ever
+// travels across time zones.
+void setupNtp() {
+  configTime(3 * 3600, 0, "pool.ntp.org", "time.nist.gov");
+}
+
+void drawClock() {
+  tft.fillScreen(COLOR_BG);
+  tft.setTextDatum(MC_DATUM);
+  struct tm ti;
+  if (getLocalTime(&ti, 200)) {
+    char buf[6];
+    snprintf(buf, sizeof(buf), "%02d:%02d", ti.tm_hour, ti.tm_min);
+    tft.setFreeFont(&FreeSansBold24pt7b);
+    tft.setTextColor(TFT_WHITE, COLOR_BG);
+    tft.drawString(buf, tft.width() / 2, tft.height() / 2);
+  } else {
+    tft.setFreeFont(&FreeSans12pt7b);
+    tft.setTextColor(tft.color565(140, 140, 140), COLOR_BG);
+    tft.drawString("--:--", tft.width() / 2, tft.height() / 2);
+  }
+  tft.setTextDatum(TL_DATUM);
+}
+
+// Small, targeted JSON array parser -- extractJsonString/extractJsonInt
+// only handle scalar values; synonyms comes back as a ["a","b"] array.
+// Fine for short strings with no escaped quotes, which is all this needs.
+int extractJsonStringArray(const String &json, const String &key, String *out, int maxOut) {
+  String needle = "\"" + key + "\":[";
+  int start = json.indexOf(needle);
+  if (start < 0) return 0;
+  start += needle.length();
+  int end = json.indexOf(']', start);
+  if (end < 0) return 0;
+  String body = json.substring(start, end);
+  int count = 0, pos = 0;
+  while (count < maxOut) {
+    int q1 = body.indexOf('"', pos);
+    if (q1 < 0) break;
+    int q2 = body.indexOf('"', q1 + 1);
+    if (q2 < 0) break;
+    out[count++] = body.substring(q1 + 1, q2);
+    pos = q2 + 1;
+  }
+  return count;
+}
+
+String urlEncodeLearn(const String &s) {
+  String out;
+  char buf[4];
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += c;
+    } else if (c == ' ') {
+      out += '+';
+    } else {
+      snprintf(buf, sizeof(buf), "%%%02X", (unsigned char)c);
+      out += buf;
+    }
+  }
+  return out;
+}
+
+// force=1 bypasses the Pi's normal pacing (CYCLE_INTERVAL_SEC) and hands
+// back the next undelivered word immediately -- used as a fallback so
+// entering Learning Mode reliably shows a word within ~10s, rather than
+// only the very first time this Pi's progress.json is ever used.
+bool fetchLearningWord(bool force) {
+  HTTPClient http;
+  http.setConnectTimeout(500);
+  http.setTimeout(1500);
+  String url = piBaseUrl() + "/learning/word";
+  if (force) url += "?force=1";
+  http.begin(url);
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    return false;
+  }
+  String body = http.getString();
+  http.end();
+  if (body.indexOf("\"ok\":true") < 0) return false;
+
+  learnWordId = extractJsonString(body, "word_id");
+  learnWord = extractJsonString(body, "word");
+  learnPos = extractJsonString(body, "part_of_speech");
+  learnExample = extractJsonString(body, "example");
+  String syns[2];
+  int n = extractJsonStringArray(body, "synonyms", syns, 2);
+  learnSyn1 = n > 0 ? syns[0] : "";
+  learnSyn2 = n > 1 ? syns[1] : "";
+  return learnWordId.length() > 0;
+}
+
+void drawWordBig() {
+  tft.fillScreen(COLOR_BG);
+  tft.setFreeFont(&FreeSansBold24pt7b);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE, COLOR_BG);
+  tft.drawString(learnWord, tft.width() / 2, tft.height() / 2);
+  tft.setTextDatum(TL_DATUM);
+}
+
+// Slides the (still-large) word from center toward the top-left corner,
+// then the caller swaps to the smaller settled layout in one clean redraw.
+// TFT_eSPI's fonts are fixed-size bitmaps -- there's no continuous font
+// *size* interpolation possible, only position -- so this is the honest
+// version of "smooth shrink": smooth slide, then a single discrete size
+// swap at the end, timed to land right as the motion settles rather than
+// as a jarring mid-flight jump.
+void animateWordToCorner() {
+  tft.setFreeFont(&FreeSansBold24pt7b);
+  int tw = tft.textWidth(learnWord);
+  int th = tft.fontHeight();
+  int startX = tft.width() / 2 - tw / 2;
+  int startY = tft.height() / 2 - th / 2;
+  int endX = PAD_X;
+  int endY = 6;
+  const int steps = 12;
+  for (int i = 0; i <= steps; i++) {
+    esp_task_wdt_reset();
+    ArduinoOTA.handle();
+    float t = (float)i / steps;
+    float e = 1.0f - (1.0f - t) * (1.0f - t);  // ease-out -- settles, doesn't overshoot
+    int x = startX + (int)((endX - startX) * e);
+    int y = startY + (int)((endY - startY) * e);
+    tft.fillScreen(COLOR_BG);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(TFT_WHITE, COLOR_BG);
+    tft.drawString(learnWord, x, y);
+    delay(30);
+  }
+}
+
+void drawSpeakerIcon(int cx, int cy, uint16_t color) {
+  tft.fillRect(cx - 10, cy - 5, 6, 10, color);
+  tft.fillTriangle(cx - 4, cy - 5, cx - 4, cy + 5, cx + 5, cy - 10, color);
+  tft.fillTriangle(cx - 4, cy + 5, cx + 5, cy - 10, cx + 5, cy + 10, color);
+}
+
+int learnSpeakerX() { return tft.width() - 30; }
+int learnSpeakerY() { return 24; }
+
+void drawWordSettled() {
+  tft.fillScreen(COLOR_BG);
+  tft.setFreeFont(&FreeSansBold24pt7b);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(TFT_WHITE, COLOR_BG);
+  tft.drawString(learnWord, PAD_X, 6);
+
+  drawSpeakerIcon(learnSpeakerX(), learnSpeakerY(), TFT_WHITE);
+
+  int y = 70;
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextColor(tft.color565(140, 180, 255), COLOR_BG);
+  String synLine = learnSyn1;
+  if (learnSyn2.length()) synLine += (synLine.length() ? "   " : "") + learnSyn2;
+  if (synLine.length()) tft.drawString(synLine, PAD_X, y);
+
+  y += 38;
+  tft.setTextColor(TFT_WHITE, COLOR_BG);
+  String lines[2];
+  int n = buildWrappedLines(tft, learnExample, contentWidth(), lines, 2);
+  for (int i = 0; i < n; i++) {
+    tft.drawString(lines[i], PAD_X, y);
+    y += 26;
+  }
+}
+
+// Speaker-tap: tell the Pi to synthesize (word + example), give Piper a
+// moment to actually produce the file, then fetch+play it the same way
+// Testing Mode does. Blocking (~1.8s) -- a short, deliberate, one-time
+// wait, consistent with other blocking waits already in this file (e.g.
+// fireServoButton()'s delay(1800)).
+void learnSpeakWord() {
+  HTTPClient http;
+  http.setConnectTimeout(500);
+  http.setTimeout(1000);
+  http.begin(piBaseUrl() + "/learning/speak");
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.POST("word_id=" + learnWordId);
+  http.end();
+  delay(1800);
+  playSpeechFromPi();
+}
+
+// "Let's practice..." + cinematic 3-2-1. Blocking (~3.5s total) -- a short
+// one-time beat, not a repeating animation, so this doesn't carry the same
+// SPI-pacing risk the splash screen's continuous pulse ran into.
+void runLearningCountdown() {
   tft.fillScreen(COLOR_BG);
   tft.setFreeFont(&FreeSans12pt7b);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(TFT_WHITE, COLOR_BG);
-  tft.drawString("Learning Mode", tft.width() / 2, tft.height() / 2 - 16);
-  tft.setFreeFont(&FreeSans9pt7b);
-  tft.setTextColor(tft.color565(150, 150, 150), COLOR_BG);
-  tft.drawString("Coming soon", tft.width() / 2, tft.height() / 2 + 20);
-  tft.setTextColor(tft.color565(110, 110, 110), COLOR_BG);
-  tft.drawString("Tap anywhere for Home", tft.width() / 2, tft.height() - 30);
+  tft.drawString("Let's practice by", tft.width() / 2, tft.height() / 2 - 50);
+  tft.drawString("creating a sentence", tft.width() / 2, tft.height() / 2 - 20);
+  esp_task_wdt_reset();
+  ArduinoOTA.handle();
+  delay(900);
+  for (int n = 3; n >= 1; n--) {
+    esp_task_wdt_reset();
+    ArduinoOTA.handle();
+    tft.fillRect(0, tft.height() / 2, tft.width(), tft.height() / 2 - 10, COLOR_BG);
+    tft.setFreeFont(&FreeSansBold24pt7b);
+    tft.setTextColor(TFT_WHITE, COLOR_BG);
+    tft.drawString(String(n), tft.width() / 2, tft.height() / 2 + 40);
+    delay(LEARN_COUNTDOWN_STEP_MS);
+  }
   tft.setTextDatum(TL_DATUM);
+}
+
+void startLearningListen() {
+  HTTPClient http;
+  http.setConnectTimeout(500);
+  http.setTimeout(1000);
+  http.begin(piBaseUrl() + "/learning/listen/start");
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.POST("word_id=" + learnWordId);
+  http.end();
+}
+
+// Updates learnHeardText as a side effect; returns "listening" | "no_speech"
+// | "done" | "" (poll failed -- caller should just try again next tick).
+String pollLearningListen() {
+  HTTPClient http;
+  http.setConnectTimeout(400);
+  http.setTimeout(600);
+  http.begin(piBaseUrl() + "/learning/listen/status");
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    return "";
+  }
+  String body = http.getString();
+  http.end();
+  learnHeardText = extractJsonString(body, "text");
+  return extractJsonString(body, "status");
+}
+
+void drawListeningFrame(bool dotOn) {
+  tft.fillRect(0, 0, tft.width(), 55, COLOR_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextColor(TFT_WHITE, COLOR_BG);
+  tft.drawString("Listening...", tft.width() / 2 - 10, 28);
+  if (dotOn) {
+    tft.fillCircle(tft.width() / 2 + 68, 28, 6, tft.color565(80, 255, 120));
+  }
+  tft.setTextDatum(TL_DATUM);
+}
+
+void drawListeningText(const String &text) {
+  tft.fillRect(0, 60, tft.width(), tft.height() - 60 - BTN_BAR_H, COLOR_BG);
+  useBodyFontOn(tft);
+  tft.setTextColor(TFT_WHITE, COLOR_BG);
+  String lines[5];
+  int n = buildWrappedLines(tft, text, contentWidth(), lines, 5);
+  int y = 90;
+  for (int i = 0; i < n; i++) {
+    tft.drawString(lines[i], PAD_X, y);
+    y += 26;
+  }
+}
+
+void drawThinking() {
+  tft.fillScreen(COLOR_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextColor(COLOR_THINKING, COLOR_BG);
+  tft.drawString("Thinking...", tft.width() / 2, tft.height() / 2);
+  tft.setTextDatum(TL_DATUM);
+}
+
+void submitLearningPractice(const String &attempt) {
+  HTTPClient http;
+  http.setConnectTimeout(500);
+  http.setTimeout(6000);
+  http.begin(piBaseUrl() + "/learning/submit");
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  String body = "word_id=" + learnWordId + "&attempt=" + urlEncodeLearn(attempt);
+  http.POST(body);
+  String resp = http.getString();
+  http.end();
+  learnFeedbackText = extractJsonString(resp, "feedback");
+  learnFeedbackPassed = resp.indexOf("\"passed\":true") >= 0;
+  if (learnFeedbackText.length() == 0) {
+    learnFeedbackText = "Couldn't reach the Pi for feedback -- try again next time.";
+    learnFeedbackPassed = false;
+  }
+}
+
+void drawLearningFeedback() {
+  tft.fillScreen(COLOR_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextColor(learnFeedbackPassed ? COLOR_PASS : COLOR_FAIL, COLOR_BG);
+  String lines[4];
+  int n = buildWrappedLines(tft, learnFeedbackText, tft.width() - 40, lines, 4);
+  int y = tft.height() / 2 - (n - 1) * 14;
+  for (int i = 0; i < n; i++) {
+    tft.drawString(lines[i], tft.width() / 2, y);
+    y += 28;
+  }
+  tft.setTextDatum(TL_DATUM);
+}
+
+void serviceLearningMode() {
+  uint32_t now = millis();
+
+  switch (learnPhase) {
+    case LP_CLOCK: {
+      static int lastMinute = -1;
+      struct tm ti;
+      int curMinute = getLocalTime(&ti, 50) ? (ti.tm_hour * 60 + ti.tm_min) : -1;
+      if (curMinute != lastMinute) {
+        lastMinute = curMinute;
+        drawClock();
+      }
+
+      // Tap the clock to go Home -- the one manual escape hatch in this
+      // whole flow; every other phase below is timer-driven so it can
+      // never hang, but the idle clock has no natural timeout of its own.
+      int x, y;
+      if (readTap(x, y)) {
+        goHome();
+        return;
+      }
+
+      if (learnRetryPending) {
+        if (now - learnPhaseStartMs > LEARN_RETRY_MS) {
+          learnRetryPending = false;
+          learnPhase = LP_WORD_SETTLED;
+          learnPhaseStartMs = now;
+          drawWordSettled();
+        }
+        return;
+      }
+
+      static uint32_t lastPoll = 0;
+      if (now - lastPoll > LEARN_WORD_POLL_MS) {
+        lastPoll = now;
+        bool force = (now - learnPhaseStartMs) > LEARN_FORCE_AFTER_MS;
+        if (fetchLearningWord(force)) {
+          learnPhase = LP_WORD_BIG;
+          learnPhaseStartMs = now;
+          drawWordBig();
+        }
+      }
+      break;
+    }
+
+    case LP_WORD_BIG:
+      if (now - learnPhaseStartMs > LEARN_BIG_WORD_MS) {
+        animateWordToCorner();
+        drawWordSettled();
+        learnPhase = LP_WORD_SETTLED;
+        learnPhaseStartMs = now;
+      }
+      break;
+
+    case LP_WORD_SETTLED: {
+      int x, y;
+      if (readTap(x, y)) {
+        int sx = learnSpeakerX(), sy = learnSpeakerY();
+        if (abs(x - sx) < 28 && abs(y - sy) < 28) {
+          learnSpeakWord();
+          learnPhase = LP_SPEAKING;
+          learnPhaseStartMs = now;
+        }
+      }
+      // No tap in time -- nag loop: clock for 2min, then re-show this same
+      // word, repeating until it's actually engaged with.
+      if (now - learnPhaseStartMs > LEARN_RETRY_MS) {
+        learnRetryPending = true;
+        learnPhase = LP_CLOCK;
+        learnPhaseStartMs = now;
+      }
+      break;
+    }
+
+    case LP_SPEAKING: {
+      // pollAudio() elsewhere in loop() drives gWav; wait for it to finish,
+      // then hold LEARN_POST_SPEECH_WAIT_MS before moving on.
+      static uint32_t finishedAt = 0;
+      if (!(gWav && gWav->isRunning())) {
+        if (finishedAt == 0) finishedAt = now;
+        if (now - finishedAt > LEARN_POST_SPEECH_WAIT_MS) {
+          finishedAt = 0;
+          runLearningCountdown();
+          learnHeardText = "";
+          startLearningListen();
+          drawListeningFrame(true);
+          learnPhase = LP_LISTENING;
+          learnPhaseStartMs = now;
+        }
+      }
+      break;
+    }
+
+    case LP_LISTENING: {
+      static uint32_t lastPoll = 0;
+      static uint32_t lastBlink = 0;
+      static bool dotOn = true;
+      static String lastShownText;
+      if (now - lastBlink > 600) {
+        lastBlink = now;
+        dotOn = !dotOn;
+        drawListeningFrame(dotOn);
+      }
+      if (now - lastPoll > 400) {
+        lastPoll = now;
+        String status = pollLearningListen();
+        if (learnHeardText != lastShownText) {
+          lastShownText = learnHeardText;
+          drawListeningText(learnHeardText);
+        }
+        if (status == "no_speech") {
+          // Per spec: back to the same word+synonyms+example screen, not
+          // the big-word intro -- the user already knows the word, they
+          // just didn't say anything.
+          lastShownText = "";
+          drawWordSettled();
+          learnPhase = LP_WORD_SETTLED;
+          learnPhaseStartMs = now;
+        } else if (status == "done") {
+          lastShownText = "";
+          drawThinking();
+          esp_task_wdt_reset();
+          ArduinoOTA.handle();
+          delay(LEARN_PRE_FEEDBACK_WAIT_MS);
+          submitLearningPractice(learnHeardText);
+          drawLearningFeedback();
+          learnPhase = LP_FEEDBACK;
+          learnPhaseStartMs = now;
+        }
+      }
+      break;
+    }
+
+    case LP_FEEDBACK:
+      if (now - learnPhaseStartMs > LEARN_FEEDBACK_HOLD_MS) {
+        learnPhase = LP_CLOCK;
+        learnPhaseStartMs = now;
+        drawClock();
+      }
+      break;
+  }
+}
+
+// Entry point into Learning Mode -- resets its state machine to the idle
+// clock. (Was a "Coming soon" placeholder; superseded now that the real
+// flow is built -- see the LEARNING MODE section above.)
+void enterLearningMode() {
+  currentScreen = SCREEN_LEARNING;
+  learnPhase = LP_CLOCK;
+  learnPhaseStartMs = millis();
+  learnRetryPending = false;
+  learnHeardText = "";
+  drawClock();
 }
 
 void setup() {
@@ -631,9 +1123,10 @@ void setup() {
     refreshPiAddress(true);
     setupOta();
     initAudio();
+    setupNtp();
     forceBacklightOn();
     if (currentScreen == SCREEN_LEARNING) {
-      drawLearningPlaceholder();
+      enterLearningMode();
     } else {
       enterTestingMode();
     }
@@ -663,10 +1156,11 @@ void loop() {
         MDNS.begin("esp32-vocab-display");
         setupOta();
         initAudio();
+        setupNtp();
         forceBacklightOn();
         usingFallbackIp = false;
         if (currentScreen == SCREEN_LEARNING) {
-          drawLearningPlaceholder();
+          enterLearningMode();
         } else {
           enterTestingMode();
         }
@@ -693,14 +1187,7 @@ void loop() {
   ArduinoOTA.handle();
 
   if (currentScreen == SCREEN_LEARNING) {
-    // Placeholder for now -- no controls of its own yet, so any tap takes
-    // you home. (Real bug, found live: this screen previously never called
-    // any touch handler at all, so there was no way off it except a power
-    // cycle.)
-    int x, y;
-    if (readTap(x, y)) {
-      goHome();
-    }
+    serviceLearningMode();
     return;
   }
 
@@ -1293,14 +1780,12 @@ void fireHomeButton() {
 
 // Same sequence as the initial boot: logo splash, then the picker -- Home
 // is meant to feel like going back to the start, not just to the picker
-// screen. Shared by fireHomeButton() and the Learning Mode placeholder's
-// tap handler (that screen has no controls of its own yet, so ANY tap
-// there currently means "take me home").
+// screen.
 void goHome() {
   runSplashScreen();
   AppScreen chosen = waitForModeSelection();
   if (chosen == SCREEN_LEARNING) {
-    drawLearningPlaceholder();
+    enterLearningMode();
   } else {
     enterTestingMode();
   }
