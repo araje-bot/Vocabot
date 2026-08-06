@@ -397,13 +397,31 @@ bool readTap(int &outX, int &outY) {
 }
 
 const uint32_t SPLASH_DURATION_MS = 5000;
-const uint32_t SPLASH_BLINK_MS = 500;
+const uint32_t SPLASH_PULSE_PERIOD_MS = 1400;  // one dim->bright->dim cycle
+const uint32_t SPLASH_FRAME_MS = 40;           // ~25fps -- smooth without overloading the SPI link
 
-void drawSplashFrame(bool visible) {
-  tft.fillScreen(COLOR_BG);
+// Interpolates between two RGB565 colors. t is clamped to [0,1].
+uint16_t lerpColor565(uint16_t c1, uint16_t c2, float t) {
+  if (t <= 0.0f) return c1;
+  if (t >= 1.0f) return c2;
+  int r1 = (c1 >> 11) & 0x1F, g1 = (c1 >> 5) & 0x3F, b1 = c1 & 0x1F;
+  int r2 = (c2 >> 11) & 0x1F, g2 = (c2 >> 5) & 0x3F, b2 = c2 & 0x1F;
+  int r = r1 + (int)((r2 - r1) * t);
+  int g = g1 + (int)((g2 - g1) * t);
+  int b = b1 + (int)((b2 - b1) * t);
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+// Redraws just the logo text at a given color -- NOT a full-screen clear.
+// TFT_eSPI's opaque text draw (color + bg color both set) already fully
+// overwrites the previous frame's glyphs on its own, so this stays fast
+// enough for a genuinely smooth ~25fps animation. A fillScreen() every
+// frame was tried first and was too slow over this SPI link for 320x240 at
+// that rate -- looked janky, not smooth.
+void drawSplashFrame(uint16_t color) {
   tft.setFreeFont(&FreeSansBold24pt7b);
   tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(visible ? TFT_WHITE : COLOR_BG, COLOR_BG);
+  tft.setTextColor(color, COLOR_BG);
   tft.drawString("Vocabot", tft.width() / 2, tft.height() / 2);
   tft.setTextDatum(TL_DATUM);
 }
@@ -413,22 +431,24 @@ void drawSplashFrame(bool visible) {
 // loop here is consistent with how connectWifi()/tryNetwork() already
 // block during their own connection attempts elsewhere in this file.
 void runSplashScreen() {
+  tft.fillScreen(COLOR_BG);  // one full clear up front; per-frame redraws are text-only
+  const uint16_t dim = tft.color565(25, 25, 30);  // never fully vanishes -- reads as a pulse, not a blink
+
   uint32_t start = millis();
-  bool lastVisible = true;
-  bool first = true;
+  uint32_t lastFrame = 0;
   while (millis() - start < SPLASH_DURATION_MS) {
     esp_task_wdt_reset();
     forceBacklightOn();
-    uint32_t elapsed = millis() - start;
-    bool visible = ((elapsed / SPLASH_BLINK_MS) % 2) == 0;
-    if (first || visible != lastVisible) {
-      first = false;
-      lastVisible = visible;
-      drawSplashFrame(visible);
+    uint32_t now = millis();
+    if (now - lastFrame >= SPLASH_FRAME_MS) {
+      lastFrame = now;
+      float phase = (float)((now - start) % SPLASH_PULSE_PERIOD_MS) / SPLASH_PULSE_PERIOD_MS;
+      float t = (sinf(phase * 2.0f * PI) + 1.0f) / 2.0f;  // smooth 0..1 breathing curve
+      drawSplashFrame(lerpColor565(dim, TFT_WHITE, t));
     }
-    delay(20);
+    delay(1);  // yield -- a tight busy-loop here would starve the idle task
   }
-  drawSplashFrame(true);  // always end on a fully-visible frame
+  drawSplashFrame(TFT_WHITE);  // always end fully bright
   delay(200);
 }
 
@@ -908,39 +928,51 @@ int extractJsonInt(const String &json, const String &key) {
 // Hand-drawn vector icons (basic shape primitives only -- no image assets
 // to manage). Each draws centered on (cx, cy); bg is the button's own fill
 // color, used for cut-out details like the camera lens hole.
-enum ButtonIcon { ICON_MIC, ICON_CAMERA, ICON_GEAR, ICON_HOME };
+enum ButtonIcon { ICON_MIC, ICON_CAMERA, ICON_ROTATE, ICON_HOME };
 
+// v2 -- first pass looked weak/unclear at this size (thin 1px lines,
+// gear teeth reading as noise). Redrawn bolder: thick filled shapes
+// throughout, fewer small details, one clear distinguishing feature per
+// icon (mic's thick stem+base, home's door cutout, rotate's arrowhead)
+// instead of many fiddly ones.
 void drawButtonIcon(ButtonIcon icon, int cx, int cy, uint16_t fg, uint16_t bg) {
   switch (icon) {
     case ICON_MIC:
-      tft.fillRoundRect(cx - 5, cy - 12, 10, 16, 5, fg);   // capsule
-      tft.drawLine(cx, cy + 4, cx, cy + 10, fg);           // stem
-      tft.drawLine(cx - 6, cy + 10, cx + 6, cy + 10, fg);  // base
+      tft.fillRoundRect(cx - 6, cy - 13, 12, 18, 6, fg);  // capsule (bigger, rounder)
+      tft.fillRect(cx - 2, cy + 5, 4, 7, fg);             // stem (thick, not a hairline)
+      tft.fillRect(cx - 7, cy + 11, 14, 3, fg);           // base (thick)
       break;
     case ICON_CAMERA:
-      tft.fillRoundRect(cx - 12, cy - 7, 24, 15, 3, fg);  // body
+      tft.fillRoundRect(cx - 12, cy - 7, 24, 16, 3, fg);  // body
       tft.fillRect(cx - 5, cy - 11, 10, 5, fg);           // viewfinder bump
       tft.fillCircle(cx, cy + 1, 6, bg);                  // lens (cut-out)
-      tft.drawCircle(cx, cy + 1, 6, fg);                  // lens ring
+      tft.drawCircle(cx, cy + 1, 6, fg);
+      tft.drawCircle(cx, cy + 1, 5, fg);                  // thicker ring (two radii)
       break;
-    case ICON_GEAR:
-      tft.fillCircle(cx, cy, 8, fg);
-      for (int i = 0; i < 6; i++) {
-        float a = i * 60.0f * DEG_TO_RAD;
-        int tx = cx + (int)(cosf(a) * 10);
-        int ty = cy + (int)(sinf(a) * 10);
-        tft.fillRect(tx - 2, ty - 2, 4, 4, fg);
-      }
-      tft.fillCircle(cx, cy, 3, bg);  // center hole
+    case ICON_ROTATE:
+      // Sweep/rotation symbol for the servo test -- a thick ring broken by
+      // one arrowhead, reading as "spins/sweeps" without gear-tooth clutter.
+      tft.drawCircle(cx, cy, 9, fg);
+      tft.drawCircle(cx, cy, 8, fg);  // thicken the ring
+      tft.fillTriangle(cx + 10, cy - 7, cx + 15, cy - 1, cx + 4, cy - 2, fg);  // arrowhead
       break;
     case ICON_HOME:
-      tft.fillTriangle(cx - 10, cy, cx, cy - 10, cx + 10, cy, fg);  // roof
-      tft.fillRect(cx - 6, cy, 12, 10, fg);                        // walls
+      tft.fillTriangle(cx - 11, cy - 1, cx, cy - 12, cx + 11, cy - 1, fg);  // roof (bigger)
+      tft.fillRect(cx - 8, cy - 1, 16, 12, fg);                            // walls (bigger)
+      tft.fillRect(cx - 3, cy + 3, 6, 8, bg);                              // door cutout
       break;
   }
 }
 
 void drawButtons() {
+  // Clear the FULL bar first -- individual button fillRoundRect() calls
+  // only ever painted their own rect, never the bar's background, so any
+  // pixels in the gaps/margins around them (or from a previous layout,
+  // e.g. the old 3-button bar before Home was added) were never actually
+  // overwritten and stayed visible as stray color behind the buttons.
+  int barTop = tft.height() - BTN_BAR_H;
+  tft.fillRect(0, barTop, tft.width(), BTN_BAR_H, COLOR_BG);
+
   bool recording = lastRecording;
   int by = tft.height() - BTN_BAR_H + BTN_MARGIN;
   int bh = BTN_BAR_H - (BTN_MARGIN * 2);
@@ -969,7 +1001,7 @@ void drawButtons() {
                                                      : tft.color565(150, 110, 30);
   int rx = mx + bw + gap;
   tft.fillRoundRect(rx, by, bw, bh, 8, rightFill);
-  drawButtonIcon(ICON_GEAR, rx + bw / 2, by + bh / 2, TFT_WHITE, rightFill);
+  drawButtonIcon(ICON_ROTATE, rx + bw / 2, by + bh / 2, TFT_WHITE, rightFill);
 
   // 4th: Home -- always available, even mid-camera or mid-servo-test, so
   // there's always a way out back to the Learning/Testing picker.
@@ -1215,6 +1247,10 @@ void fireHomeButton() {
   cameraMode = false;
   stopSpeech();
 
+  // Same sequence as the initial boot: logo splash, then the picker --
+  // Home is meant to feel like going back to the start, not just to the
+  // picker screen.
+  runSplashScreen();
   AppScreen chosen = waitForModeSelection();
   if (chosen == SCREEN_LEARNING) {
     drawLearningPlaceholder();
