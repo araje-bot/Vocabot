@@ -397,58 +397,88 @@ bool readTap(int &outX, int &outY) {
 }
 
 const uint32_t SPLASH_DURATION_MS = 5000;
-const uint32_t SPLASH_PULSE_PERIOD_MS = 1400;  // one dim->bright->dim cycle
-const uint32_t SPLASH_FRAME_MS = 40;           // ~25fps -- smooth without overloading the SPI link
+// Second attempt -- the first version (whole-word color pulse, redrawn at
+// ~25fps) came out flickery/glitchy in practice, most likely the SPI link
+// not cleanly finishing each frame's transfer before the next one started.
+// This version redraws far less per frame (one small letter cell instead
+// of the whole word) and at a much lower rate, trading animation speed for
+// something that should actually finish each frame cleanly.
+const uint32_t SPLASH_FRAME_MS = 70;      // ~14fps -- deliberately conservative
+const int SPLASH_BOUNCE_AMPLITUDE = 6;    // px, gentle rather than showy
+const float SPLASH_BOUNCE_SPEED = 3.2f;   // radians/sec
+const float SPLASH_BOUNCE_PHASE_STEP = 0.55f;  // stagger between letters -- the "wave"
 
-// Interpolates between two RGB565 colors. t is clamped to [0,1].
-uint16_t lerpColor565(uint16_t c1, uint16_t c2, float t) {
-  if (t <= 0.0f) return c1;
-  if (t >= 1.0f) return c2;
-  int r1 = (c1 >> 11) & 0x1F, g1 = (c1 >> 5) & 0x3F, b1 = c1 & 0x1F;
-  int r2 = (c2 >> 11) & 0x1F, g2 = (c2 >> 5) & 0x3F, b2 = c2 & 0x1F;
-  int r = r1 + (int)((r2 - r1) * t);
-  int g = g1 + (int)((g2 - g1) * t);
-  int b = b1 + (int)((b2 - b1) * t);
-  return (uint16_t)((r << 11) | (g << 5) | b);
-}
+const char *SPLASH_WORD = "Vocabot";
 
-// Redraws just the logo text at a given color -- NOT a full-screen clear.
-// TFT_eSPI's opaque text draw (color + bg color both set) already fully
-// overwrites the previous frame's glyphs on its own, so this stays fast
-// enough for a genuinely smooth ~25fps animation. A fillScreen() every
-// frame was tried first and was too slow over this SPI link for 320x240 at
-// that rate -- looked janky, not smooth.
-void drawSplashFrame(uint16_t color) {
-  tft.setFreeFont(&FreeSansBold24pt7b);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(color, COLOR_BG);
-  tft.drawString("Vocabot", tft.width() / 2, tft.height() / 2);
-  tft.setTextDatum(TL_DATUM);
-}
-
-// Blocking for exactly SPLASH_DURATION_MS -- this is a fixed one-time boot
-// sequence, not something that needs to be interruptible, so a blocking
-// loop here is consistent with how connectWifi()/tryNetwork() already
-// block during their own connection attempts elsewhere in this file.
+// Bounces each letter of the logo on its own phase-shifted sine wave,
+// creating a wave-like ripple through the word rather than the whole
+// thing moving as one block or flashing as one color. Blocking for
+// SPLASH_DURATION_MS -- a fixed one-time boot sequence, consistent with
+// how connectWifi()/tryNetwork() already block elsewhere in this file.
 void runSplashScreen() {
-  tft.fillScreen(COLOR_BG);  // one full clear up front; per-frame redraws are text-only
-  const uint16_t dim = tft.color565(25, 25, 30);  // never fully vanishes -- reads as a pulse, not a blink
+  tft.fillScreen(COLOR_BG);
+  tft.setFreeFont(&FreeSansBold24pt7b);
+  tft.setTextDatum(TL_DATUM);
+
+  int n = strlen(SPLASH_WORD);
+  if (n > 16) n = 16;
+  int charW[16];
+  int charX[16];
+  int totalW = 0;
+  for (int i = 0; i < n; i++) {
+    char buf[2] = {SPLASH_WORD[i], 0};
+    charW[i] = tft.textWidth(buf);
+    totalW += charW[i];
+  }
+  int th = tft.fontHeight();
+  int x = (tft.width() - totalW) / 2;
+  for (int i = 0; i < n; i++) {
+    charX[i] = x;
+    x += charW[i];
+  }
+  int baseY = tft.height() / 2 - th / 2;
+  // Cell each letter redraws within -- tall enough to cover its full
+  // bounce travel so the clear-then-redraw never leaves a trailing smear.
+  int cellTop = baseY - SPLASH_BOUNCE_AMPLITUDE - 1;
+  int cellH = th + SPLASH_BOUNCE_AMPLITUDE * 2 + 2;
 
   uint32_t start = millis();
   uint32_t lastFrame = 0;
+  bool firstFrame = true;
   while (millis() - start < SPLASH_DURATION_MS) {
     esp_task_wdt_reset();
     forceBacklightOn();
+    // Safe to call even before OTA has begun (first boot, pre-WiFi) --
+    // ArduinoOTA no-ops until begin() has run. Without this, the device
+    // is unreachable for OTA pushes for the device's ENTIRE time on this
+    // screen despite being online and pingable -- found the hard way
+    // while iterating on this very animation.
+    ArduinoOTA.handle();
     uint32_t now = millis();
-    if (now - lastFrame >= SPLASH_FRAME_MS) {
+    if (firstFrame || now - lastFrame >= SPLASH_FRAME_MS) {
+      firstFrame = false;
       lastFrame = now;
-      float phase = (float)((now - start) % SPLASH_PULSE_PERIOD_MS) / SPLASH_PULSE_PERIOD_MS;
-      float t = (sinf(phase * 2.0f * PI) + 1.0f) / 2.0f;  // smooth 0..1 breathing curve
-      drawSplashFrame(lerpColor565(dim, TFT_WHITE, t));
+      float t = (now - start) / 1000.0f;
+      tft.setTextColor(TFT_WHITE, COLOR_BG);
+      for (int i = 0; i < n; i++) {
+        float phase = t * SPLASH_BOUNCE_SPEED - i * SPLASH_BOUNCE_PHASE_STEP;
+        int y = baseY - (int)(SPLASH_BOUNCE_AMPLITUDE * sinf(phase));
+        tft.fillRect(charX[i], cellTop, charW[i] + 1, cellH, COLOR_BG);
+        char buf[2] = {SPLASH_WORD[i], 0};
+        tft.drawString(buf, charX[i], y);
+      }
     }
     delay(1);  // yield -- a tight busy-loop here would starve the idle task
   }
-  drawSplashFrame(TFT_WHITE);  // always end fully bright
+
+  // End settled, all letters level, at rest.
+  tft.fillRect(charX[0], cellTop, totalW + 1, cellH, COLOR_BG);
+  tft.setTextColor(TFT_WHITE, COLOR_BG);
+  for (int i = 0; i < n; i++) {
+    char buf[2] = {SPLASH_WORD[i], 0};
+    tft.drawString(buf, charX[i], baseY);
+  }
+  tft.setTextDatum(TL_DATUM);
   delay(200);
 }
 
@@ -490,6 +520,8 @@ AppScreen waitForModeSelection() {
   while (true) {
     esp_task_wdt_reset();
     forceBacklightOn();
+    ArduinoOTA.handle();  // see the note in runSplashScreen() -- same issue here,
+                          // worse even, since this loop has no timeout at all
     int x, y;
     if (readTap(x, y)) {
       bool inX = x >= modeCardX && x < modeCardX + modeCardW;

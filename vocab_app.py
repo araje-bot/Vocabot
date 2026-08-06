@@ -1228,6 +1228,206 @@ def test_servo():
     return jsonify(result), (200 if result.get("ok") else 503)
 
 
+# ============================================================================
+# LEARNING MODE
+# ============================================================================
+# Backend for the CYD's Learning Mode UI: word+synonyms+example delivery,
+# on-demand TTS, a dedicated listen session (separate state from Testing
+# Mode's, so the two can never cross-contaminate), and fast offline
+# pass/fail feedback. Deliberately skips the LLM polish step
+# (llm_feedback.generate_feedback) that Testing Mode's practice flow uses --
+# that prompt is explicitly tuned to NOT praise good answers ("do not add
+# praise like 'good job'"), which is the opposite of what this UX wants
+# ("Great work!" on a good attempt), and adds latency/failure-mode risk
+# (Ollama being slow or down) to the most demo-critical moment in the flow.
+# The existing rule-based _check_usage()/_feedback_text() pipeline (spaCy,
+# instant, offline) already produces exactly the kind of specific
+# one-sentence feedback this needs.
+
+_WN_POS = {"noun": "n", "verb": "v", "adjective": "a", "adverb": "r"}
+
+
+def _synonyms_for(word_entry: dict, n: int = 2) -> list[str]:
+    """WordNet synonyms, filtered to the word's own part of speech and to
+    single words only (multi-word phrases like "glide slope" or "set about"
+    turned up unfiltered and don't read well as a short on-screen synonym).
+    Best-effort -- returns fewer than n (even zero) for words WordNet is
+    thin on; the caller/UI needs to tolerate that."""
+    try:
+        from nltk.corpus import wordnet as wn
+    except Exception:
+        return []
+    word = word_entry["word"]
+    wn_pos = _WN_POS.get(word_entry.get("part_of_speech", ""))
+    seen: list[str] = []
+    try:
+        synsets = wn.synsets(word, pos=wn_pos) if wn_pos else wn.synsets(word)
+        for syn in synsets:
+            for lemma in syn.lemmas():
+                name = lemma.name()
+                if "_" in name or "-" in name:
+                    continue
+                if name.lower() == word.lower():
+                    continue
+                if name not in seen:
+                    seen.append(name)
+    except Exception as exc:
+        print(f"learning: wordnet lookup failed for {word!r}: {exc}")
+    return seen[:n]
+
+
+# Separate from Testing Mode's _recording_active/_start_listen_event/etc --
+# kept fully isolated rather than shared, since the two flows have
+# different completion semantics (no-speech abort, different feedback
+# path) and only one is ever the active screen at a time anyway.
+_learning_lock = threading.Lock()
+_learning_listen_active = False
+_learning_session_stop = None
+_learning_state = {
+    "status": "idle",      # idle | listening | no_speech | done
+    "text": "",
+    "word_id": None,
+}
+
+
+def _learning_listen_worker(word_id: str, session_stop: threading.Event) -> None:
+    global _learning_listen_active
+
+    def _on_partial(text: str) -> None:
+        with _learning_lock:
+            _learning_state["text"] = text
+
+    def _on_no_speech() -> None:
+        with _learning_lock:
+            _learning_state["status"] = "no_speech"
+
+    try:
+        speech_input.listen_live(
+            _on_partial,
+            stop_event=session_stop,
+            no_speech_timeout_sec=10.0,
+            on_no_speech_timeout=_on_no_speech,
+        )
+    except Exception as exc:
+        print(f"learning: listen error: {exc}")
+        with _learning_lock:
+            _learning_state["status"] = "no_speech"
+        return
+
+    with _learning_lock:
+        if _learning_state["status"] == "listening":
+            # Loop exited some other way (auto-stop-after-speech, manual
+            # stop) with real content -- that's a completed attempt.
+            _learning_state["status"] = "done"
+        _learning_listen_active = False
+
+
+@app.route("/learning/word")
+def learning_word():
+    """Current word to teach: due review takes priority over a fresh word,
+    same policy _compute_pending() already uses for Testing/browser UIs."""
+    with _lock:
+        now = time.time()
+        due_review, new_words = _compute_pending(_progress, now)
+        word = due_review or (new_words[0] if new_words else None)
+    if not word:
+        return jsonify(ok=False, error="no word available"), 404
+    return jsonify(
+        ok=True,
+        word_id=word["id"],
+        word=word["word"],
+        part_of_speech=word.get("part_of_speech", ""),
+        definition=word.get("definition", "").split(";")[0].strip(),
+        example=word.get("example_sentence", ""),
+        synonyms=_synonyms_for(word),
+    )
+
+
+@app.route("/learning/speak", methods=["POST"])
+def learning_speak():
+    """Speaker-icon tap: speak the word + its example sentence."""
+    if speech_output is None:
+        return jsonify(ok=False, error="speech unavailable"), 503
+    wid = (request.values.get("word_id") or "").strip()
+    word = _bank_by_id.get(wid)
+    if not word:
+        return jsonify(ok=False, error="unknown word_id"), 400
+    example = word.get("example_sentence", "")
+    text = f"{word['word']}. For example: {example}" if example else word["word"]
+    speech_output.queue_speech_async(text)
+    return jsonify(ok=True)
+
+
+@app.route("/learning/listen/start", methods=["POST"])
+def learning_listen_start():
+    global _learning_listen_active, _learning_session_stop
+    if speech_input is None:
+        return jsonify(ok=False, error="speech_input unavailable"), 503
+    wid = (request.values.get("word_id") or "").strip()
+    with _learning_lock:
+        if _learning_listen_active:
+            return jsonify(ok=True, already=True)
+        _learning_listen_active = True
+        _learning_state["status"] = "listening"
+        _learning_state["text"] = ""
+        _learning_state["word_id"] = wid
+        session_stop = threading.Event()
+        _learning_session_stop = session_stop
+    threading.Thread(
+        target=_learning_listen_worker, args=(wid, session_stop), daemon=True
+    ).start()
+    return jsonify(ok=True)
+
+
+@app.route("/learning/listen/status")
+def learning_listen_status():
+    with _learning_lock:
+        return jsonify(dict(_learning_state))
+
+
+@app.route("/learning/listen/stop", methods=["POST"])
+def learning_listen_stop():
+    with _learning_lock:
+        if _learning_session_stop is not None:
+            _learning_session_stop.set()
+    return jsonify(ok=True)
+
+
+@app.route("/learning/submit", methods=["POST"])
+def learning_submit():
+    """Fast offline pass/fail + one-sentence feedback for the practiced
+    sentence -- see the module docstring above for why this skips the LLM
+    polish step Testing Mode's practice flow uses."""
+    wid = (request.values.get("word_id") or "").strip()
+    attempt = (request.values.get("attempt") or "").strip()
+    word = _bank_by_id.get(wid)
+    if not word or not attempt:
+        return jsonify(ok=False, error="bad request"), 400
+
+    passed, detail, matched_text = _check_usage(word, attempt)
+    if passed:
+        feedback = "Great work!"
+    else:
+        feedback = _feedback_text(word, passed, detail, matched_text, attempt)
+
+    with _lock:
+        now = time.time()
+        _ensure_word_progress(_progress, wid, now)
+        _update_bucket(_progress, wid, passed, now)
+        _progress["session"]["practiced"] += 1
+        if passed:
+            _progress["session"]["passed"] += 1
+            _progress["session"]["streak"] += 1
+        else:
+            _progress["session"]["streak"] = 0
+        _save_progress(_progress)
+
+    if speech_output:
+        speech_output.queue_speech_async(feedback)
+
+    return jsonify(ok=True, passed=passed, feedback=feedback, attempt=attempt)
+
+
 if __name__ == "__main__":
     if speech_input:
         speech_input.preload_models()

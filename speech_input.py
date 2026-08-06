@@ -439,6 +439,8 @@ def listen_live(
     on_partial: Callable[[str], None],
     stop_event: threading.Event | None = None,
     auto_stop_silence_sec: float | None = AUTO_STOP_SILENCE_SEC,
+    no_speech_timeout_sec: float | None = None,
+    on_no_speech_timeout: Callable[[], None] | None = None,
 ) -> None:
     """Stream live captions until stop_event, OR until the user goes quiet.
 
@@ -449,6 +451,14 @@ def listen_live(
     ends the session on its own (same as tapping Stop) -- lets the caller
     treat "went quiet" as "done speaking" without a manual stop. None
     disables auto-stop (manual stop_event only).
+
+    no_speech_timeout_sec: a DIFFERENT check from the above -- if nothing
+    has been said AT ALL within this many seconds of the session starting,
+    end the session early (calling on_no_speech_timeout so the caller can
+    tell "gave up, never spoke" apart from "spoke, then finished"). None
+    disables this check. Learning mode uses this for its "did the user
+    even attempt the sentence" abort; ordinary auto_stop_silence_sec alone
+    can't express it since it only ever fires *after* speech was detected.
     """
     vosk = _get_vosk()
     if vosk is None:
@@ -553,6 +563,7 @@ def listen_live(
         any_voice_detected = False
         last_voice_ms = time.time()
         last_data_ms = time.time()  # wall-clock of the last chunk actually received
+        session_start = time.time()
         rms_log_counter = [0]  # TEMP -- calibration logging
         dc_blocker = _DCBlocker()
 
@@ -605,6 +616,16 @@ def listen_live(
                 and time.time() - last_voice_ms > auto_stop_silence_sec
             ):
                 log.info("listen_live: auto-stop after %.1fs silence", auto_stop_silence_sec)
+                break
+
+            if (
+                no_speech_timeout_sec is not None
+                and not any_voice_detected
+                and time.time() - session_start > no_speech_timeout_sec
+            ):
+                log.info("listen_live: no-speech timeout after %.1fs", no_speech_timeout_sec)
+                if on_no_speech_timeout:
+                    on_no_speech_timeout()
                 break
 
             if rec.AcceptWaveform(chunk):
