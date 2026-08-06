@@ -344,6 +344,7 @@ AppScreen waitForModeSelection();
 bool readTap(int &outX, int &outY);
 void enterTestingMode();
 void drawLearningPlaceholder();
+void goHome();
 
 void forceBacklightOn() {
   // Verified on this board: backlight FET on GPIO 27; some CYDs also use 21.
@@ -560,6 +561,8 @@ void drawLearningPlaceholder() {
   tft.setFreeFont(&FreeSans9pt7b);
   tft.setTextColor(tft.color565(150, 150, 150), COLOR_BG);
   tft.drawString("Coming soon", tft.width() / 2, tft.height() / 2 + 20);
+  tft.setTextColor(tft.color565(110, 110, 110), COLOR_BG);
+  tft.drawString("Tap anywhere for Home", tft.width() / 2, tft.height() - 30);
   tft.setTextDatum(TL_DATUM);
 }
 
@@ -690,7 +693,14 @@ void loop() {
   ArduinoOTA.handle();
 
   if (currentScreen == SCREEN_LEARNING) {
-    // Placeholder for now -- the real learning-mode experience comes next.
+    // Placeholder for now -- no controls of its own yet, so any tap takes
+    // you home. (Real bug, found live: this screen previously never called
+    // any touch handler at all, so there was no way off it except a power
+    // cycle.)
+    int x, y;
+    if (readTap(x, y)) {
+      goHome();
+    }
     return;
   }
 
@@ -1278,10 +1288,15 @@ void fireHomeButton() {
   }
   cameraMode = false;
   stopSpeech();
+  goHome();
+}
 
-  // Same sequence as the initial boot: logo splash, then the picker --
-  // Home is meant to feel like going back to the start, not just to the
-  // picker screen.
+// Same sequence as the initial boot: logo splash, then the picker -- Home
+// is meant to feel like going back to the start, not just to the picker
+// screen. Shared by fireHomeButton() and the Learning Mode placeholder's
+// tap handler (that screen has no controls of its own yet, so ANY tap
+// there currently means "take me home").
+void goHome() {
   runSplashScreen();
   AppScreen chosen = waitForModeSelection();
   if (chosen == SCREEN_LEARNING) {
