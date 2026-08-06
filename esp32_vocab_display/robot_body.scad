@@ -1,242 +1,371 @@
 // ============================================================================
-// Desk Companion Robot — Parametric Enclosure (v0.1, starting point)
-// Units: mm. Open in OpenSCAD; Window > Customizer gives you a GUI panel
-// for every parameter below instead of editing code directly.
+// Desk Companion Robot — Parametric Enclosure (v0.2)
+// Units: mm. Open in OpenSCAD; Window > Customizer exposes every parameter
+// below as a GUI panel instead of editing code.
 //
-// Two independently-printable parts, selected via the `part` dropdown:
-//   - "base": fixed base housing the Raspberry Pi 4 + rotation servo
-//   - "head": rotating head housing the display + speaker + mic
-//   - "preview": both assembled, for visual inspection only (not for export)
+// v0.2 replaces v0.1's cylindrical body with an Echo Show 5-style wedge:
+// upright display face tilted back, wide stable base, Rams-minimal surfaces
+// (no ornament — every opening is a real vent, port, or aperture).
 //
-// CONFIDENCE LEVELS (read before printing anything):
-//   - Pi 4 mounting hole spacing/board size: confirmed, standard.
-//   - Servo dimensions: standard SG90-class micro servo, confirmed.
-//   - ESP32-2432S032R (3.2" CYD) board size: approximate from datasheet —
-//     verify against the physical board before finalizing disp_* values.
-//   - Speaker / microphone dimensions: PLACEHOLDERS. You haven't sourced
-//     these parts yet — measure the real ones and update speaker_* / mic_*.
-//   - Pi/servo clearance inside the base: reasoned geometrically but not
-//     visually verified (I can't render OpenSCAD myself). Open this in
-//     OpenSCAD and check the preview before trusting it — nudge
-//     pi_offset_from_center or base_diameter if anything overlaps.
+// PARTS (set `part` below):
+//   base    — houses Pi 4 + ICE Tower cooler + tilt servo
+//   lid     — closes the base, carries the cooler exhaust vent
+//   head    — houses display + camera, tilts on the servo axis
+//   clamp   — rear retainer plate holding the display module
+//   plate   — all four laid out for printing
+//   preview — assembled, visual inspection only (do not export)
+//
+// CONFIDENCE LEVELS — read before printing:
+//   CONFIRMED  Pi 4 board 85x56 and its 58x49 hole pattern (official spec;
+//              the pattern really is off-center — do not "fix" it).
+//   CONFIRMED  SG90-class servo envelope.
+//   MEASURE    cooler_h, disp_pcb_w/h, glass_w/h — defaults are estimates.
+//              base_h derives from cooler_h; if your cooler is taller,
+//              raise base_h by the same amount.
+//   VERIFY     The hinge/servo region is the least certain geometry here.
+//              Render `preview`, sweep head_tilt through its range, and check
+//              the servo pocket, cable slot, and head corners for collisions
+//              before printing anything.
 // ============================================================================
 
 /* [Part to render] */
-part = "preview"; // [preview, base, head]
+part = "preview"; // [preview, base, lid, head, clamp, plate]
 
-/* [Global] */
-wall = 2.5;
-$fn = 96;
+/* [MEASURE THESE — everything derives from them] */
+cooler_h   = 55;    // Pi board top surface -> top of ICE Tower fans
+disp_pcb_w = 93.7;  // display module PCB width
+disp_pcb_h = 55.9;  // display module PCB height
+glass_w    = 74;    // exposed touch glass width
+glass_h    = 56;    // exposed touch glass height
 
-/* [Base shell] */
-base_diameter = 140;
-base_height = 50;
-base_bottom_thickness = 3;
+/* [Base] */
+base_w   = 150;
+base_d   = 120;
+base_h   = 85;      // = 11.4 board top + cooler_h + ~15 fan intake air + lid
+lid_t    = 3;
+wall     = 3;
+floor_t  = 4;
+fillet_r = 6;
 
-/* [Base ventilation] */
-vent_count = 14;
-vent_width = 2.5;
-vent_height = 20;
-vent_z_offset = 20;   // must stay within the hollow band (see base_shell)
+/* [Head] */
+head_w    = 118;
+head_d    = 34;
+head_h    = 88;
+head_tilt = 12;     // degrees back from vertical, neutral pose
 
-/* [Raspberry Pi 4 mount - confirmed dimensions] */
-pi_length = 85;
-pi_width = 56;
-pi_hole_dx = 58;               // mounting hole spacing, long axis
-pi_hole_dy = 49;                // mounting hole spacing, short axis
-pi_hole_d = 2.7;                // for M2.5 self-tapping into printed standoffs
-pi_standoff_od = 6.5;
-pi_standoff_h = 8;
-pi_offset_from_center = [0, -45, 0];   // shifts the Pi off-center, clear of the servo boss
+/* [Hinge] */
+pivot_y = 38;       // pivot axis, global Y
+pivot_z = 88;       // pivot axis, global Z
+servo_x = -55;      // servo end of the axis
+idler_x = 55;       // free-pivot end
 
-/* [Servo mount - SG90-class micro servo, confirmed dimensions] */
-servo_body_l = 23;
-servo_body_w = 12.2;
-servo_body_h = 29;
-servo_flange_span = 32.5;       // outer edge-to-edge across both mounting flanges
-servo_hole_d = 2.2;
-servo_shaft_hole_d = 6;         // clearance for the horn/shaft through the base top
+/* [Hidden] */
+$fn = 48;
+eps = 0.01;
 
-/* [Head shell] */
-head_diameter = 95;
-head_height = 60;
-head_tilt_deg = 12;              // forward tilt toward the user, applied at assembly
+base_body_h = base_h - lid_t;   // base shell stops here; lid caps it
+standoff_h  = 6;
+board_top_z = floor_t + standoff_h + 1.4;
 
-/* [Display cutout - ESP32-2432S032R 3.2" CYD - VERIFY against real part] */
-disp_board_w = 92;
-disp_board_h = 53;
-disp_pocket_depth = 16;          // clearance for back-mounted connectors
-disp_screen_w = 73;
-disp_screen_h = 49;
-disp_corner_r = 3;
-
-/* [Speaker - PLACEHOLDER, update once sourced] */
-speaker_diameter = 40;
-speaker_depth = 10;
-speaker_grille_hole_d = 2;
-speaker_grille_rows = 7;
-
-/* [Microphone - PLACEHOLDER, update once sourced] */
-mic_hole_d = 6;
+// Pi 4 mounting holes: 3.5mm inset, 58 x 49 spacing. Board spans
+// X -42.5..+42.5, Y -43..+13 (sits rearward so ports exit the back).
+pi_holes = [[-39, -39.5], [-39, 9.5], [19, -39.5], [19, 9.5]];
 
 // ============================================================================
-// Helpers
+// PRIMITIVES
 // ============================================================================
 
-module rounded_rect(w, h, r) {
-    hull() {
-        for (x = [-w/2 + r, w/2 - r])
-            for (y = [-h/2 + r, h/2 - r])
-                translate([x, y, 0]) circle(r = r);
+// Box with rounded vertical edges, centered in XY, sitting on Z=0.
+module rbox(w, d, h, r) {
+    hull()
+        for (x = [-w/2 + r, w/2 - r], y = [-d/2 + r, d/2 - r])
+            translate([x, y, 0]) cylinder(r = r, h = h);
+}
+
+// Rounded rectangle, 2D, centered, overall size w x h.
+module rrect(w, h, r) {
+    offset(r = r) square([w - 2*r, h - 2*r], center = true);
+}
+
+// Perforation grids — one module per drilling axis. Explicit beats clever.
+module perf_x(ny, nz, pitch, dia, len) {
+    for (i = [0 : ny-1]) for (j = [0 : nz-1])
+        translate([0, (i - (ny-1)/2)*pitch, (j - (nz-1)/2)*pitch])
+            rotate([0, 90, 0]) cylinder(d = dia, h = len, center = true);
+}
+
+module perf_y(nx, nz, pitch, dia, len) {
+    for (i = [0 : nx-1]) for (j = [0 : nz-1])
+        translate([(i - (nx-1)/2)*pitch, 0, (j - (nz-1)/2)*pitch])
+            rotate([90, 0, 0]) cylinder(d = dia, h = len, center = true);
+}
+
+module perf_z(nx, ny, pitch, dia, len) {
+    for (i = [0 : nx-1]) for (j = [0 : ny-1])
+        translate([(i - (nx-1)/2)*pitch, (j - (ny-1)/2)*pitch, 0])
+            cylinder(d = dia, h = len, center = true);
+}
+
+// Boss with a heat-set insert bore. Every fastener here is an insert, never
+// self-tapping — these joints get opened repeatedly.
+module boss(od, bore, h) {
+    difference() {
+        cylinder(d = od, h = h);
+        translate([0, 0, -eps]) cylinder(d = bore, h = h + 2*eps);
     }
 }
 
-module pi4_standoffs() {
-    for (x = [-pi_hole_dx/2, pi_hole_dx/2])
-        for (y = [-pi_hole_dy/2, pi_hole_dy/2])
-            translate([x, y, 0])
-                difference() {
-                    cylinder(h = pi_standoff_h, d = pi_standoff_od);
-                    translate([0, 0, -0.1])
-                        cylinder(h = pi_standoff_h + 0.2, d = pi_hole_d);
-                }
+// ============================================================================
+// BASE
+// ============================================================================
+
+module pi_standoffs() {
+    for (p = pi_holes)
+        translate([p[0], p[1], floor_t]) boss(7, 4.2, standoff_h);
 }
 
-// Servo body + flange screw holes, centered at the origin, shaft pointing +Z.
+module lid_bosses() {
+    for (x = [-65, 65], y = [-50, 50])
+        translate([x, y, base_body_h - 12]) boss(8, 4.2, 12);
+}
+
+// Single clearance windows rather than per-connector cutouts: tolerant of
+// board variance, easier to print, easier to service.
+module port_cutouts() {
+    // Rear wall — Pi power / micro-HDMI / AV edge.
+    translate([0, -base_d/2, 19])
+        rotate([90, 0, 0])
+            linear_extrude(height = wall*4, center = true) rrect(90, 22, 2);
+    // Right wall — USB-A stacks + Ethernet.
+    translate([base_w/2, -15, 19])
+        rotate([0, 90, 0])
+            linear_extrude(height = wall*4, center = true) rrect(22, 60, 2);
+}
+
+// Intakes low on both sides, exhaust high in the lid, so convection assists
+// the fans instead of fighting them.
+module base_vents() {
+    translate([-base_w/2, -15, 22]) perf_x(8, 4, 7, 4, wall*4);
+    translate([ base_w/2,  35, 22]) perf_x(6, 4, 7, 4, wall*4);
+}
+
+module foot_recesses() {
+    for (x = [-58, 58], y = [-45, 45])
+        translate([x, y, -eps]) cylinder(d = 12, h = 1.5 + eps);
+}
+
+// Servo drops in from above once the lid is off, shaft landing on the pivot
+// axis. Pocket opens upward deliberately: it makes the servo the single
+// easiest part to swap.
 module servo_pocket() {
-    cube([servo_body_l, servo_body_w, servo_body_h], center = true);
-    for (x = [-servo_flange_span/2, servo_flange_span/2])
-        translate([x, 0, servo_body_h/2 - 4])
-            rotate([0, 90, 0])
-                cylinder(h = 6, d = servo_hole_d, center = true);
+    translate([servo_x, pivot_y, base_body_h - 11])
+        cube([23.5, 12.5, 23], center = true);
 }
 
-module vent_band() {
-    for (i = [0 : vent_count - 1]) {
-        angle = i * 360 / vent_count;
-        rotate([0, 0, angle])
-            translate([base_diameter/2 - wall - 0.1, 0, vent_z_offset])
-                cube([wall + 0.2, vent_width, vent_height], center = true);
-    }
+module servo_tab_bosses() {
+    for (dy = [-14, 14])
+        translate([servo_x, pivot_y + dy, base_body_h - 6]) boss(6, 1.6, 6);
 }
 
-// ============================================================================
-// Base: fixed part, houses the Raspberry Pi 4 and the rotation servo
-// ============================================================================
+// Lives on the lid, not the base: the pivot sits 3mm above the lid's top
+// face, so a post grown from the base would float unsupported above it.
 
-module base_shell() {
-    hollow_bottom = base_bottom_thickness;
-    hollow_top = base_height - wall;   // thin solid lid remains at the very top
-
+// Slack channel: the camera->display and Pi->camera jumpers must never go
+// taut through the tilt range. Tension on these has caused dropouts.
+module wire_channel() {
     difference() {
-        cylinder(h = base_height, d = base_diameter);
-
-        // Hollow interior (Pi + cable routing live in here)
-        translate([0, 0, hollow_bottom])
-            cylinder(h = hollow_top - hollow_bottom, d = base_diameter - 2*wall);
-
-        vent_band();
-
-        // Shaft clearance hole through the top lid, centered
-        translate([0, 0, base_height - wall - 0.1])
-            cylinder(h = wall + 0.2, d = servo_shaft_hole_d + 6);
+        translate([-50, base_d/2 - wall - 15, floor_t])
+            cube([100, 10, 6]);
+        translate([-50 - eps, base_d/2 - wall - 13, floor_t + 2])
+            cube([100 + 2*eps, 6, 6]);
     }
-
-    // Pi 4 standoffs on the floor, offset clear of the central servo boss
-    translate(pi_offset_from_center)
-        translate([0, 0, hollow_bottom])
-            pi4_standoffs();
-
-    // Servo mounting boss: local post at the center, floor to just under the
-    // lid, with the servo pocket carved into its upper portion.
-    servo_post_h = base_height - hollow_bottom - wall;
-    translate([0, 0, hollow_bottom])
-        difference() {
-            cylinder(h = servo_post_h, d = servo_flange_span + 10);
-            translate([0, 0, servo_post_h - servo_body_h/2 - 1])
-                servo_pocket();
-        }
 }
 
-// ============================================================================
-// Head: rotating part — display (forward face) + speaker + mic
-// ============================================================================
-
-module head_shell() {
-    dome_cyl_h = head_height - head_diameter/4;
-
+module base() {
     difference() {
-        // Outer shape: cylinder base + domed top (hull with a sphere)
-        hull() {
-            cylinder(h = dome_cyl_h, d = head_diameter);
-            translate([0, 0, dome_cyl_h])
-                sphere(d = head_diameter);
+        union() {
+            difference() {
+                rbox(base_w, base_d, base_body_h, fillet_r);
+                translate([0, 0, floor_t])
+                    rbox(base_w - 2*wall, base_d - 2*wall,
+                         base_body_h, fillet_r - wall);
+            }
+            pi_standoffs();
+            lid_bosses();
+            servo_tab_bosses();
+            wire_channel();
         }
-
-        // Hollow interior, same shape shrunk by wall thickness
-        translate([0, 0, wall])
-            hull() {
-                cylinder(h = dome_cyl_h - wall, d = head_diameter - 2*wall);
-                translate([0, 0, dome_cyl_h - wall])
-                    sphere(d = head_diameter - 2*wall);
-            }
-
-        // Display pocket (recess for the board + connectors), front face = -Y
-        translate([0, -head_diameter/2 + disp_pocket_depth/2, head_height/2])
-            rotate([90, 0, 0])
-                linear_extrude(height = disp_pocket_depth)
-                    rounded_rect(disp_board_w + 1, disp_board_h + 1, disp_corner_r);
-
-        // Screen opening — smaller than the pocket, leaves a bezel lip
-        translate([0, -head_diameter/2 - 1, head_height/2])
-            rotate([90, 0, 0])
-                linear_extrude(height = wall + 2)
-                    rounded_rect(disp_screen_w, disp_screen_h, disp_corner_r);
-
-        // Speaker opening, below the display
-        translate([0, -head_diameter/2 - 1, head_height/2 - disp_board_h/2 - speaker_diameter/2 - 6])
-            rotate([90, 0, 0])
-                cylinder(h = wall + speaker_depth, d = speaker_diameter);
-
-        // Speaker grille — grid of small holes, circularly masked
-        for (row = [0 : speaker_grille_rows - 1])
-            for (col = [0 : speaker_grille_rows - 1]) {
-                gx = (col - (speaker_grille_rows - 1)/2) * (speaker_diameter / speaker_grille_rows);
-                gz = (row - (speaker_grille_rows - 1)/2) * (speaker_diameter / speaker_grille_rows);
-                if (sqrt(gx*gx + gz*gz) < speaker_diameter/2 - 2)
-                    translate([gx, -head_diameter/2 - 1,
-                                head_height/2 - disp_board_h/2 - speaker_diameter/2 - 6 + gz])
-                        rotate([90, 0, 0])
-                            cylinder(h = wall + 2, d = speaker_grille_hole_d);
-            }
-
-        // Microphone hole, top of the head
-        translate([0, 0, head_height - 5])
-            cylinder(h = 10, d = mic_hole_d);
+        port_cutouts();
+        base_vents();
+        foot_recesses();
+        servo_pocket();
     }
+}
 
-    // Bottom mounting boss for the servo horn — GENERIC single-screw
-    // placeholder. Replace with your actual servo horn's hole pattern.
-    translate([0, 0, -3])
-        difference() {
-            cylinder(h = 6, d = 20);
-            translate([0, 0, -1])
-                cylinder(h = 8, d = 2.2);
+// ============================================================================
+// LID
+// ============================================================================
+
+// Pivot axis sits at global Z=pivot_z, i.e. (pivot_z - base_body_h) above
+// the lid's own origin. Pillar carries the idler end up to it.
+module idler_support() {
+    pz = pivot_z - base_body_h;   // pivot height in lid-local coords
+    translate([idler_x, pivot_y, lid_t - eps])
+        cylinder(d = 12, h = pz - lid_t + eps);
+    translate([idler_x, pivot_y, pz])
+        rotate([0, -90, 0]) cylinder(d = 5, h = 8);
+}
+
+module lid() {
+    difference() {
+        union() {
+            rbox(base_w, base_d, lid_t, fillet_r);
+            idler_support();
+            // Locating lip, 0.4mm clearance so it drops in by hand.
+            translate([0, 0, -2])
+                difference() {
+                    rbox(base_w - 2*wall - 0.4, base_d - 2*wall - 0.4,
+                         2, fillet_r - wall);
+                    translate([0, 0, -eps])
+                        rbox(base_w - 2*wall - 4.4, base_d - 2*wall - 4.4,
+                             2 + 2*eps, max(fillet_r - wall - 2, 1));
+                }
         }
+        // Cooler exhaust, directly over the fans.
+        translate([0, -15, 0]) perf_z(9, 9, 7, 4, lid_t*6);
+        // Four identical M3 screws — the only fasteners on the base.
+        for (x = [-65, 65], y = [-50, 50])
+            translate([x, y, 0]) cylinder(d = 3.4, h = lid_t*6, center = true);
+        // Servo access.
+        translate([servo_x, pivot_y, 0])
+            cube([28, 16, lid_t*6], center = true);
+    }
 }
 
 // ============================================================================
-// Render selection
+// HEAD
+// ============================================================================
+// Head-local origin: bottom, centered in X and depth. Front face at +Y.
+// Pivot passes through head-local (0, -5, 10).
+
+module disp_bosses() {
+    for (x = [-1, 1], z = [-1, 1])
+        translate([x * (disp_pcb_w/2 - 4),
+                   head_d/2 - wall - 4,
+                   32 + z * (disp_pcb_h/2 - 4)])
+            rotate([90, 0, 0]) boss(7, 3.6, 8);
+}
+
+module cam_pocket() {
+    translate([0, head_d/2 - wall - 4, 72])
+        rotate([90, 0, 0]) cube([24, 21, 8], center = true);
+}
+
+module cam_bosses() {
+    for (dx = [-8, 8])
+        translate([dx, head_d/2 - wall - 8, 72])
+            rotate([90, 0, 0]) boss(5, 1.6, 5);
+}
+
+// Aperture must be >= the glass on all four sides: resistive touch needs
+// finger pressure right to the panel edge, so no bezel overhang anywhere.
+module disp_aperture() {
+    translate([0, 0, 32])
+        rotate([90, 0, 0])
+            linear_extrude(height = head_d*3, center = true)
+                rrect(glass_w, glass_h, 2);
+}
+
+module cam_aperture() {
+    translate([0, 0, 72])
+        rotate([90, 0, 0]) cylinder(d = 7, h = head_d*3, center = true);
+}
+
+module speaker_perf() {
+    translate([0, -head_d/2, 32]) perf_y(6, 6, 5, 3, wall*4);
+}
+
+module cable_slot() {
+    translate([0, 3, 0])
+        linear_extrude(height = wall*4, center = true) rrect(20, 12, 3);
+}
+
+module pivot_bores() {
+    translate([ 55, -5, 10]) rotate([0, 90, 0])
+        cylinder(d = 5.2, h = 24, center = true);
+    translate([-55, -5, 10]) rotate([0, 90, 0])
+        cylinder(d = 8, h = 24, center = true);   // servo horn recess
+}
+
+module head() {
+    difference() {
+        union() {
+            difference() {
+                rbox(head_w, head_d, head_h, fillet_r);
+                translate([0, 0, wall])
+                    rbox(head_w - 2*wall, head_d - 2*wall,
+                         head_h - 2*wall, fillet_r - wall);
+            }
+            disp_bosses();
+            cam_bosses();
+        }
+        disp_aperture();
+        cam_aperture();
+        cam_pocket();
+        speaker_perf();
+        cable_slot();
+        pivot_bores();
+    }
+}
+
+// ============================================================================
+// DISPLAY CLAMP PLATE
+// ============================================================================
+// Slotted holes absorb module-to-module dimensional variance — nominally
+// identical display boards have measurably differed in this build.
+
+module clamp() {
+    difference() {
+        linear_extrude(height = 2) rrect(disp_pcb_w + 8, disp_pcb_h + 8, 3);
+        for (x = [-1, 1], z = [-1, 1])
+            translate([x * (disp_pcb_w/2 - 4), z * (disp_pcb_h/2 - 4), 0])
+                hull() for (dx = [-1, 1])
+                    translate([dx, 0, 0])
+                        cylinder(d = 2.8, h = 10, center = true);
+        // Clear the display's own rear components.
+        translate([0, 0, -eps])
+            linear_extrude(height = 2 + 2*eps)
+                rrect(disp_pcb_w - 16, disp_pcb_h - 16, 3);
+    }
+}
+
+// ============================================================================
+// ASSEMBLY / LAYOUT
 // ============================================================================
 
-if (part == "base") {
-    base_shell();
-} else if (part == "head") {
-    head_shell();
-} else {
-    // Visual check only — export base and head separately for printing.
-    base_shell();
-    translate([0, 0, base_height])
-        rotate([head_tilt_deg, 0, 0])
-            head_shell();
+module head_assembled() {
+    translate([0, pivot_y, pivot_z])
+        rotate([-head_tilt, 0, 0])
+            translate([0, 5, -10])
+                head();
 }
+
+module preview() {
+    color("Gainsboro")  base();
+    color("WhiteSmoke") translate([0, 0, base_body_h]) lid();
+    color("Gainsboro")  head_assembled();
+}
+
+module plate() {
+    base();
+    translate([0, base_d + 15, 0]) lid();
+    translate([base_w + 20, 0, 0]) rotate([-90, 0, 0]) head();
+    translate([base_w + 20, base_d + 15, 0]) clamp();
+}
+
+if      (part == "base")  base();
+else if (part == "lid")   lid();
+else if (part == "head")  head();
+else if (part == "clamp") clamp();
+else if (part == "plate") plate();
+else                      preview();
