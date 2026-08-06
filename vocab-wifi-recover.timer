@@ -1,9 +1,9 @@
 [Unit]
-Description=Periodically check for Akash-2G and escape the vocab-ap fallback trap
+Description=Periodically check that wlan0 is actually on Akash-2G, retry if not
 
 [Timer]
-OnBootSec=2min
-OnUnitActiveSec=3min
+OnBootSec=1min
+OnUnitActiveSec=90sec
 Unit=vocab-wifi-recover.service
 
 [Install]

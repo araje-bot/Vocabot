@@ -1,33 +1,42 @@
 #!/usr/bin/env bash
-# Escape hatch for the vocab-ap fallback trap.
+# Escape hatch for wlan0 getting stuck off Akash-2G.
 #
-# NetworkManager has no built-in way to notice "my preferred network is
-# back, I should switch off this self-hosted hotspot" -- once
-# wifi_fallback.sh activates vocab-ap, wlan0 just stays there indefinitely
-# even if Akash-2G becomes joinable again a minute later. Confirmed via a
-# real incident: the Pi sat isolated on its own hotspot for ~44 minutes
-# with Akash-2G fully available the whole time, only recovering once WiFi
-# was manually toggled off/on via HDMI+keyboard to force NetworkManager to
-# re-evaluate from scratch.
+# NetworkManager doesn't reliably retry on its own once it's stuck. Two
+# confirmed failure modes so far, both requiring a manual HDMI+keyboard
+# WiFi toggle to recover before this script existed:
 #
-# Run periodically via systemd timer (vocab-wifi-recover.timer). If wlan0
-# is currently on vocab-ap, try switching to Akash-2G; if that network
-# isn't actually joinable, this is a harmless no-op and vocab-ap keeps
-# running. If wlan0 is already on Akash-2G (the normal case), this exits
-# immediately without touching anything.
+#   1. wifi_fallback.sh gives up and activates the Pi's own standalone
+#      "vocab-ap" hotspot -- NetworkManager then never re-checks whether
+#      Akash-2G has come back, it just sits on vocab-ap indefinitely.
+#      (Real incident: stuck ~44 minutes with Akash-2G available the
+#      whole time.)
+#
+#   2. Akash-2G was briefly out of range/unavailable when NetworkManager
+#      tried it (logged as repeated CTRL-EVENT-ASSOC-REJECT with a null
+#      bssid). After a burst of failed attempts it marks the connection
+#      "failed" and goes idle for an extended cooldown (~8 minutes
+#      observed) before trying again -- wlan0 sits fully disconnected
+#      the whole time, NOT on vocab-ap, so the original version of this
+#      script (which only checked for "stuck on vocab-ap") never noticed
+#      and never helped.
+#
+# Fix: don't special-case vocab-ap. Just check "is wlan0 on Akash-2G right
+# now?" -- if not, for ANY reason, try bringing it up. Harmless no-op if
+# Akash-2G genuinely isn't reachable yet (nmcli just fails and we try
+# again next run).
 
 set -u
 
 active=$(nmcli -t -f NAME,DEVICE con show --active | grep ':wlan0$' | cut -d: -f1)
 
-if [[ "$active" != "vocab-ap" ]]; then
-    exit 0  # already on Akash-2G (or something else) -- nothing to do
+if [[ "$active" == "Akash-2G" ]]; then
+    exit 0  # normal case -- nothing to do
 fi
 
-logger -t vocab-robot "on vocab-ap fallback, checking if Akash-2G is back"
+logger -t vocab-robot "wlan0 not on Akash-2G (state: '${active:-disconnected}'), retrying"
 
 if nmcli con up Akash-2G >/dev/null 2>&1; then
-    logger -t vocab-robot "Akash-2G reachable -- switched back, dropped vocab-ap"
+    logger -t vocab-robot "Akash-2G reachable -- connected"
 else
-    logger -t vocab-robot "Akash-2G still not joinable, staying on vocab-ap"
+    logger -t vocab-robot "Akash-2G still not joinable, will retry next cycle"
 fi
