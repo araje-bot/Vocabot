@@ -25,7 +25,9 @@
 #include "AudioFileSourceBuffer.h"
 #include "AudioGeneratorWAV.h"
 #include "AudioOutputI2S.h"
-// FreeSans fonts come from TFT_eSPI when LOAD_GFXFF is enabled.
+// FreeSans fonts (including FreeSansBold24pt7b, used for the splash logo)
+// come bundled via TFT_eSPI's own gfxfont.h when LOAD_GFXFF is enabled --
+// an explicit #include here causes a duplicate-definition build error.
 
 #include "wifi_config.h"
 
@@ -65,6 +67,18 @@ bool cameraMode = false;
 // Set false when the XIAO isn't wired in -- grays out and disables the
 // Camera button instead of letting it open to a dead/blank feed.
 bool cameraAvailable = false;
+
+// Boot flow: splash logo -> Learning/Testing picker -> whichever mode was
+// chosen. Splash and mode-select run synchronously inside setup(), before
+// WiFi ever connects (both are pure on-device UI) -- loop() only ever sees
+// SCREEN_TESTING or SCREEN_LEARNING.
+enum AppScreen { SCREEN_SPLASH, SCREEN_MODE_SELECT, SCREEN_TESTING, SCREEN_LEARNING };
+AppScreen currentScreen = SCREEN_SPLASH;
+
+// Mode-select card geometry, set by drawModeSelectScreen() and read back by
+// waitForModeSelection() to hit-test taps.
+int modeCardX = 0, modeCardW = 0, modeCardH = 0;
+int modeLearningY = 0, modeTestingY = 0;
 uint8_t *cameraJpegBuf = nullptr;  // camera frames now arrive over UART (IO22) from a XIAO ESP32S3
 
 bool servoTesting = false;  // true while waiting on the Pi's /test_servo call
@@ -315,6 +329,7 @@ void playSpeechFromPi();
 void fireListenButton();
 void fireCameraButton();
 void fireServoButton();
+void fireHomeButton();
 bool readNextCameraFrame();
 void drawCameraDebugOverlay();
 bool tjpgOutput(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bitmap);
@@ -323,6 +338,12 @@ int extractJsonInt(const String &json, const String &key);
 String piBaseUrl();
 bool refreshPiAddress(bool force = false);
 bool connectWifi();
+void runSplashScreen();
+void drawModeSelectScreen();
+AppScreen waitForModeSelection();
+bool readTap(int &outX, int &outY);
+void enterTestingMode();
+void drawLearningPlaceholder();
 
 void forceBacklightOn() {
   // Verified on this board: backlight FET on GPIO 27; some CYDs also use 21.
@@ -330,6 +351,164 @@ void forceBacklightOn() {
   digitalWrite(27, HIGH);
   pinMode(21, OUTPUT);
   digitalWrite(21, HIGH);
+}
+
+// ============================================================================
+// Boot flow: splash logo -> Learning/Testing picker
+// ============================================================================
+
+// Returns true exactly once, on the frame a tap (press then release, no
+// drag) completes, with the release coordinates in outX/outY. Reuses the
+// same touchDown/touchDragged/touchStartX/Y tracking as testing mode's
+// handleTouch() -- safe since only one screen's touch handling ever runs
+// per loop() iteration (or, here, per blocking wait loop in setup()).
+bool readTap(int &outX, int &outY) {
+  bool pressed = touch.touched();
+  if (!pressed) {
+    bool wasTap = touchDown && !touchDragged;
+    if (wasTap) {
+      outX = touchStartX;
+      outY = touchStartY;
+    }
+    touchDown = false;
+    touchDragged = false;
+    return wasTap;
+  }
+
+  TS_Point p = touch.getPoint();
+  int x = map(p.x, 200, 3700, 0, tft.width());
+  int y = map(p.y, 240, 3800, 0, tft.height());
+  x = constrain(x, 0, tft.width() - 1);
+  y = constrain(y, 0, tft.height() - 1);
+
+  if (!touchDown) {
+    touchDown = true;
+    touchDragged = false;
+    touchStartX = x;
+    touchStartY = y;
+    touchLastY = y;
+    return false;
+  }
+
+  if (abs(x - touchStartX) >= DRAG_THRESH_PX || abs(y - touchStartY) >= DRAG_THRESH_PX) {
+    touchDragged = true;
+  }
+  return false;
+}
+
+const uint32_t SPLASH_DURATION_MS = 5000;
+const uint32_t SPLASH_BLINK_MS = 500;
+
+void drawSplashFrame(bool visible) {
+  tft.fillScreen(COLOR_BG);
+  tft.setFreeFont(&FreeSansBold24pt7b);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(visible ? TFT_WHITE : COLOR_BG, COLOR_BG);
+  tft.drawString("Vocabot", tft.width() / 2, tft.height() / 2);
+  tft.setTextDatum(TL_DATUM);
+}
+
+// Blocking for exactly SPLASH_DURATION_MS -- this is a fixed one-time boot
+// sequence, not something that needs to be interruptible, so a blocking
+// loop here is consistent with how connectWifi()/tryNetwork() already
+// block during their own connection attempts elsewhere in this file.
+void runSplashScreen() {
+  uint32_t start = millis();
+  bool lastVisible = true;
+  bool first = true;
+  while (millis() - start < SPLASH_DURATION_MS) {
+    esp_task_wdt_reset();
+    forceBacklightOn();
+    uint32_t elapsed = millis() - start;
+    bool visible = ((elapsed / SPLASH_BLINK_MS) % 2) == 0;
+    if (first || visible != lastVisible) {
+      first = false;
+      lastVisible = visible;
+      drawSplashFrame(visible);
+    }
+    delay(20);
+  }
+  drawSplashFrame(true);  // always end on a fully-visible frame
+  delay(200);
+}
+
+void drawModeSelectScreen() {
+  tft.fillScreen(COLOR_BG);
+
+  modeCardW = tft.width() - 40;
+  modeCardH = 70;
+  modeCardX = 20;
+  const int gap = 20;
+  const int totalH = modeCardH * 2 + gap;
+  const int startY = (tft.height() - totalH) / 2;
+  modeLearningY = startY;
+  modeTestingY = startY + modeCardH + gap;
+
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextDatum(MC_DATUM);
+
+  uint16_t learnColor = tft.color565(60, 130, 200);
+  tft.fillRoundRect(modeCardX, modeLearningY, modeCardW, modeCardH, 10, learnColor);
+  tft.setTextColor(TFT_WHITE, learnColor);
+  tft.drawString("Learning Mode", tft.width() / 2, modeLearningY + modeCardH / 2);
+
+  uint16_t testColor = tft.color565(90, 90, 90);
+  tft.fillRoundRect(modeCardX, modeTestingY, modeCardW, modeCardH, 10, testColor);
+  tft.setTextColor(TFT_WHITE, testColor);
+  tft.drawString("Testing Mode", tft.width() / 2, modeTestingY + modeCardH / 2);
+
+  tft.setTextDatum(TL_DATUM);
+}
+
+// Blocking until the user picks one of the two cards. No timeout by design
+// -- unlike the splash, this genuinely needs to wait for a human decision.
+AppScreen waitForModeSelection() {
+  drawModeSelectScreen();
+  touchDown = false;
+  touchDragged = false;
+
+  while (true) {
+    esp_task_wdt_reset();
+    forceBacklightOn();
+    int x, y;
+    if (readTap(x, y)) {
+      bool inX = x >= modeCardX && x < modeCardX + modeCardW;
+      if (inX && y >= modeLearningY && y < modeLearningY + modeCardH) {
+        touchDown = false;
+        touchDragged = false;
+        return SCREEN_LEARNING;
+      }
+      if (inX && y >= modeTestingY && y < modeTestingY + modeCardH) {
+        touchDown = false;
+        touchDragged = false;
+        return SCREEN_TESTING;
+      }
+    }
+    delay(15);
+  }
+}
+
+// Testing mode's "ready" screen -- assumes WiFi is already connected.
+void enterTestingMode() {
+  currentScreen = SCREEN_TESTING;
+  buttonsDrawn = false;
+  lastText = "";
+  lastState = "";
+  drawMessage("Connected!\nGetting ready...", TFT_CYAN, "idle");
+}
+
+// Placeholder until the real learning-mode experience is designed.
+void drawLearningPlaceholder() {
+  currentScreen = SCREEN_LEARNING;
+  tft.fillScreen(COLOR_BG);
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE, COLOR_BG);
+  tft.drawString("Learning Mode", tft.width() / 2, tft.height() / 2 - 16);
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.setTextColor(tft.color565(150, 150, 150), COLOR_BG);
+  tft.drawString("Coming soon", tft.width() / 2, tft.height() / 2 + 20);
+  tft.setTextDatum(TL_DATUM);
 }
 
 void setup() {
@@ -380,6 +559,15 @@ void setup() {
     return;
   }
 
+  // Boot experience: logo splash, then Learning/Testing picker. Both are
+  // pure on-device UI -- runs before WiFi so the robot feels alive the
+  // instant it's powered on, not after a 25s connect timeout.
+  runSplashScreen();
+  // Set immediately (not just on WiFi success) so loop()'s reconnect-retry
+  // path already knows which mode's "ready" screen to draw once it does
+  // eventually connect.
+  currentScreen = waitForModeSelection();
+
   drawMessage("Hello!\nConnecting to Wi-Fi...", TFT_CYAN, "idle");
 
   if (connectWifi()) {
@@ -389,7 +577,11 @@ void setup() {
     setupOta();
     initAudio();
     forceBacklightOn();
-    drawMessage("Connected!\nGetting ready...", TFT_CYAN, "idle");
+    if (currentScreen == SCREEN_LEARNING) {
+      drawLearningPlaceholder();
+    } else {
+      enterTestingMode();
+    }
   } else {
     Serial.println("WiFi FAILED");
     drawMessage("I can't reach Wi-Fi\n\nCheck the network,\nI'll keep trying.", COLOR_ERROR, "error");
@@ -417,10 +609,12 @@ void loop() {
         setupOta();
         initAudio();
         forceBacklightOn();
-        drawMessage("Connected!\nGetting ready...", TFT_CYAN, "idle");
         usingFallbackIp = false;
-        lastText = "";
-        lastState = "";
+        if (currentScreen == SCREEN_LEARNING) {
+          drawLearningPlaceholder();
+        } else {
+          enterTestingMode();
+        }
       } else {
         drawMessage("Wi-Fi trouble\n\nCheck my power cable,\nI'll keep trying.", COLOR_ERROR, "error");
       }
@@ -442,6 +636,13 @@ void loop() {
   }
 
   ArduinoOTA.handle();
+
+  if (currentScreen == SCREEN_LEARNING) {
+    // Placeholder for now -- the real learning-mode experience comes next.
+    return;
+  }
+
+  // --- Testing mode: the original full debug/sensor-check flow, untouched ---
 
   // Touch first — never let a slow display poll make the button feel dead.
   handleTouch();
@@ -704,6 +905,41 @@ int extractJsonInt(const String &json, const String &key) {
   return json.substring(start, end).toInt();
 }
 
+// Hand-drawn vector icons (basic shape primitives only -- no image assets
+// to manage). Each draws centered on (cx, cy); bg is the button's own fill
+// color, used for cut-out details like the camera lens hole.
+enum ButtonIcon { ICON_MIC, ICON_CAMERA, ICON_GEAR, ICON_HOME };
+
+void drawButtonIcon(ButtonIcon icon, int cx, int cy, uint16_t fg, uint16_t bg) {
+  switch (icon) {
+    case ICON_MIC:
+      tft.fillRoundRect(cx - 5, cy - 12, 10, 16, 5, fg);   // capsule
+      tft.drawLine(cx, cy + 4, cx, cy + 10, fg);           // stem
+      tft.drawLine(cx - 6, cy + 10, cx + 6, cy + 10, fg);  // base
+      break;
+    case ICON_CAMERA:
+      tft.fillRoundRect(cx - 12, cy - 7, 24, 15, 3, fg);  // body
+      tft.fillRect(cx - 5, cy - 11, 10, 5, fg);           // viewfinder bump
+      tft.fillCircle(cx, cy + 1, 6, bg);                  // lens (cut-out)
+      tft.drawCircle(cx, cy + 1, 6, fg);                  // lens ring
+      break;
+    case ICON_GEAR:
+      tft.fillCircle(cx, cy, 8, fg);
+      for (int i = 0; i < 6; i++) {
+        float a = i * 60.0f * DEG_TO_RAD;
+        int tx = cx + (int)(cosf(a) * 10);
+        int ty = cy + (int)(sinf(a) * 10);
+        tft.fillRect(tx - 2, ty - 2, 4, 4, fg);
+      }
+      tft.fillCircle(cx, cy, 3, bg);  // center hole
+      break;
+    case ICON_HOME:
+      tft.fillTriangle(cx - 10, cy, cx, cy - 10, cx + 10, cy, fg);  // roof
+      tft.fillRect(cx - 6, cy, 12, 10, fg);                        // walls
+      break;
+  }
+}
+
 void drawButtons() {
   bool recording = lastRecording;
   int by = tft.height() - BTN_BAR_H + BTN_MARGIN;
@@ -711,55 +947,39 @@ void drawButtons() {
   if (by + bh > tft.height() - 2) bh = tft.height() - 2 - by;
   if (bh < 26) bh = 26;
   int gap = 6;
-  int bw = (tft.width() - (BTN_MARGIN * 2) - gap * 2) / 3;
+  int bw = (tft.width() - (BTN_MARGIN * 2) - gap * 3) / 4;
 
-  // Left: Listen / Stop (disabled look while camera is open)
-  uint16_t leftFill;
-  String leftLabel;
-  if (cameraMode) {
-    leftFill = tft.color565(45, 45, 45);
-    leftLabel = "Listen";
-  } else if (recording) {
-    leftFill = tft.color565(160, 50, 50);
-    leftLabel = "Stop";
-  } else {
-    leftFill = tft.color565(30, 90, 160);
-    leftLabel = "Listen";
-  }
+  // 1st: Listen / Stop (disabled look while camera is open)
+  uint16_t leftFill = cameraMode      ? tft.color565(45, 45, 45)
+                       : recording    ? tft.color565(160, 50, 50)
+                                      : tft.color565(30, 90, 160);
   tft.fillRoundRect(BTN_MARGIN, by, bw, bh, 8, leftFill);
-  useButtonFont();
-  tft.setTextColor(TFT_WHITE, leftFill);
-  tft.drawString(leftLabel, BTN_MARGIN + bw / 2, by + bh / 2);
+  drawButtonIcon(ICON_MIC, BTN_MARGIN + bw / 2, by + bh / 2, TFT_WHITE, leftFill);
 
-  // Middle: Camera / Close (grayed out and inert when the XIAO isn't wired in)
-  uint16_t midFill;
-  String midLabel;
-  if (!cameraAvailable) {
-    midFill = tft.color565(45, 45, 45);
-    midLabel = "Camera";
-  } else if (cameraMode) {
-    midFill = tft.color565(160, 50, 50);
-    midLabel = "Close";
-  } else {
-    midFill = tft.color565(40, 120, 70);
-    midLabel = "Camera";
-  }
+  // 2nd: Camera / Close (grayed out and inert when the XIAO isn't wired in)
+  uint16_t midFill = !cameraAvailable ? tft.color565(45, 45, 45)
+                      : cameraMode    ? tft.color565(160, 50, 50)
+                                      : tft.color565(40, 120, 70);
   int mx = BTN_MARGIN + bw + gap;
   tft.fillRoundRect(mx, by, bw, bh, 8, midFill);
-  tft.setTextColor(TFT_WHITE, midFill);
-  tft.drawString(midLabel, mx + bw / 2, by + bh / 2);
+  drawButtonIcon(ICON_CAMERA, mx + bw / 2, by + bh / 2, TFT_WHITE, midFill);
 
-  // Right: Servo test (disabled look while camera is open or mid-test)
+  // 3rd: Servo test (disabled look while camera is open or mid-test)
   uint16_t rightFill = (cameraMode || servoTesting) ? tft.color565(45, 45, 45)
                                                      : tft.color565(150, 110, 30);
-  String rightLabel = "Servo";
   int rx = mx + bw + gap;
   tft.fillRoundRect(rx, by, bw, bh, 8, rightFill);
-  tft.setTextColor(TFT_WHITE, rightFill);
-  tft.drawString(rightLabel, rx + bw / 2, by + bh / 2);
+  drawButtonIcon(ICON_GEAR, rx + bw / 2, by + bh / 2, TFT_WHITE, rightFill);
+
+  // 4th: Home -- always available, even mid-camera or mid-servo-test, so
+  // there's always a way out back to the Learning/Testing picker.
+  uint16_t homeFill = tft.color565(90, 60, 130);
+  int hx = rx + bw + gap;
+  tft.fillRoundRect(hx, by, bw, bh, 8, homeFill);
+  drawButtonIcon(ICON_HOME, hx + bw / 2, by + bh / 2, TFT_WHITE, homeFill);
 
   tft.setTextDatum(TL_DATUM);
-  lastButtonLabel = leftLabel + "/" + midLabel + "/" + rightLabel;
+  lastButtonLabel = "mic/camera/gear/home";  // Serial-log only, nothing on screen now
   buttonsDrawn = true;
 }
 
@@ -971,6 +1191,38 @@ void fireServoButton() {
   lastState = "";
 }
 
+// Escape hatch back to the Learning/Testing picker. Works from any testing-
+// mode state, including mid-camera -- cleans up whatever was active first
+// (stop an in-progress listen session, close the camera feed, stop any
+// speech), then reuses waitForModeSelection() (already blocking-safe, same
+// function setup() calls at boot). WiFi is already connected at this point
+// so there's no need to redo that part, just route straight to whichever
+// mode's "ready" screen was picked.
+void fireHomeButton() {
+  static uint32_t lastHomeBtnMs = 0;
+  if (millis() - lastHomeBtnMs < 400) return;
+  lastHomeBtnMs = millis();
+
+  if (lastRecording) {
+    lastRecording = false;
+    HTTPClient httpStop;
+    httpStop.setConnectTimeout(400);
+    httpStop.setTimeout(600);
+    httpStop.begin(piBaseUrl() + "/stop_listen");
+    httpStop.POST("");
+    httpStop.end();
+  }
+  cameraMode = false;
+  stopSpeech();
+
+  AppScreen chosen = waitForModeSelection();
+  if (chosen == SCREEN_LEARNING) {
+    drawLearningPlaceholder();
+  } else {
+    enterTestingMode();
+  }
+}
+
 void fireListenButton() {
   static uint32_t lastBtnMs = 0;
   if (millis() - lastBtnMs < 400) return;
@@ -1013,15 +1265,17 @@ void handleTouch() {
   bool pressed = touch.touched();
   if (!pressed) {
     if (touchDown && !touchDragged) {
-      // Tap (not a drag): button bar — Listen | Camera | Servo, thirds.
+      // Tap (not a drag): button bar — Listen | Camera | Servo | Home, quarters.
       if (touchStartY >= (int)tft.height() - BTN_BAR_H - 8) {
-        int third = tft.width() / 3;
-        if (touchStartX < third) {
+        int quarter = tft.width() / 4;
+        if (touchStartX < quarter) {
           fireListenButton();
-        } else if (touchStartX < third * 2) {
+        } else if (touchStartX < quarter * 2) {
           fireCameraButton();
-        } else {
+        } else if (touchStartX < quarter * 3) {
           fireServoButton();
+        } else {
+          fireHomeButton();
         }
       }
     }
