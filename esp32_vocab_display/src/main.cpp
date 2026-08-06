@@ -62,6 +62,9 @@ String lastButtonLabel = "";
 String cachedPiHost = PI_IP_FALLBACK;  // updated via mDNS after join (IP changes on hotspot)
 uint32_t lastPiResolveMs = 0;
 bool cameraMode = false;
+// Set false when the XIAO isn't wired in -- grays out and disables the
+// Camera button instead of letting it open to a dead/blank feed.
+bool cameraAvailable = false;
 uint8_t *cameraJpegBuf = nullptr;  // camera frames now arrive over UART (IO22) from a XIAO ESP32S3
 
 bool servoTesting = false;  // true while waiting on the Pi's /test_servo call
@@ -728,9 +731,19 @@ void drawButtons() {
   tft.setTextColor(TFT_WHITE, leftFill);
   tft.drawString(leftLabel, BTN_MARGIN + bw / 2, by + bh / 2);
 
-  // Middle: Camera / Close
-  uint16_t midFill = cameraMode ? tft.color565(160, 50, 50) : tft.color565(40, 120, 70);
-  String midLabel = cameraMode ? "Close" : "Camera";
+  // Middle: Camera / Close (grayed out and inert when the XIAO isn't wired in)
+  uint16_t midFill;
+  String midLabel;
+  if (!cameraAvailable) {
+    midFill = tft.color565(45, 45, 45);
+    midLabel = "Camera";
+  } else if (cameraMode) {
+    midFill = tft.color565(160, 50, 50);
+    midLabel = "Close";
+  } else {
+    midFill = tft.color565(40, 120, 70);
+    midLabel = "Camera";
+  }
   int mx = BTN_MARGIN + bw + gap;
   tft.fillRoundRect(mx, by, bw, bh, 8, midFill);
   tft.setTextColor(TFT_WHITE, midFill);
@@ -882,6 +895,7 @@ void drawCameraDebugOverlay() {
 }
 
 void fireCameraButton() {
+  if (!cameraAvailable) return;  // XIAO not wired in -- button is inert
   static uint32_t lastCamBtnMs = 0;
   if (millis() - lastCamBtnMs < 400) return;
   lastCamBtnMs = millis();
