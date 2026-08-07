@@ -637,6 +637,15 @@ const uint32_t LEARN_POST_SPEECH_WAIT_MS = 13000;
 const uint32_t LEARN_COUNTDOWN_STEP_MS = 800;
 const uint32_t LEARN_PRE_FEEDBACK_WAIT_MS = 3500;
 const uint32_t LEARN_FEEDBACK_HOLD_MS = 10000;
+// Hard ceiling on a single listening turn, independent of what the Pi
+// reports. LP_LISTENING previously waited forever for a "done"/"no_speech"
+// status, so any status it didn't recognise (notably "idle", which is what
+// the Pi reports after its service restarts) stranded the screen with no
+// way out but a power cycle.
+const uint32_t LEARN_LISTEN_MAX_MS = 45000;
+// Universal safety net -- no phase except the resting clock may hold the
+// screen indefinitely, whatever goes wrong upstream.
+const uint32_t LEARN_PHASE_MAX_MS = 180000;
 
 // Fixed UTC+3 (EEST, matching this deployment) -- no automatic DST
 // transition. Simplest reliable option for a single known location;
@@ -992,6 +1001,18 @@ void startLearningListen() {
   http.end();
 }
 
+// Best-effort: always paired with leaving LP_LISTENING so the Pi never
+// keeps a recording session open after the screen has moved on.
+void stopLearningListen() {
+  HTTPClient http;
+  http.setConnectTimeout(400);
+  http.setTimeout(800);
+  http.begin(piBaseUrl() + "/learning/listen/stop");
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.POST("");
+  http.end();
+}
+
 // Updates learnHeardText as a side effect; returns "listening" | "no_speech"
 // | "done" | "" (poll failed -- caller should just try again next tick).
 String pollLearningListen() {
@@ -1103,8 +1124,43 @@ void drawLearningFeedback() {
   tft.setTextDatum(TL_DATUM);
 }
 
+// Returns to the idle clock from wherever we are, closing any open
+// recording session first.
+void learnReturnToClock(uint32_t now, uint32_t dwellMs) {
+  if (learnPhase == LP_LISTENING) stopLearningListen();
+  learnPhase = LP_CLOCK;
+  learnPhaseStartMs = now;
+  learnClockDwellMs = dwellMs;
+  learnHeardText = "";
+  drawClock();
+}
+
 void serviceLearningMode() {
   uint32_t now = millis();
+
+  // --- Safety net -------------------------------------------------------
+  // No phase but the resting clock may hold the screen indefinitely. This
+  // exists because LP_LISTENING genuinely did strand the UI in practice:
+  // it only recognised "done"/"no_speech" from the Pi, so an unexpected
+  // status (e.g. "idle" after the Pi's service restarts) left it waiting
+  // forever with no way out but a power cycle.
+  if (learnPhase != LP_CLOCK && now - learnPhaseStartMs > LEARN_PHASE_MAX_MS) {
+    Serial.println("learning: phase watchdog fired -> clock");
+    learnReturnToClock(now, LEARN_POST_FEEDBACK_DWELL_MS);
+    return;
+  }
+
+  // --- Universal escape -------------------------------------------------
+  // Every phase is tappable to get out. LP_WORD_SETTLED handles its own
+  // taps (the speaker button lives there) and LP_CLOCK handles its own, so
+  // they're excluded here; everything else exits to the clock on any tap.
+  if (learnPhase != LP_CLOCK && learnPhase != LP_WORD_SETTLED) {
+    int ex, ey;
+    if (readTap(ex, ey)) {
+      learnReturnToClock(now, LEARN_POST_FEEDBACK_DWELL_MS);
+      return;
+    }
+  }
 
   switch (learnPhase) {
     case LP_CLOCK: {
@@ -1180,6 +1236,12 @@ void serviceLearningMode() {
           learnSpeakWord();
           learnPhase = LP_SPEAKING;
           learnPhaseStartMs = now;
+        } else if (y > tft.height() / 2) {
+          // Tap well below the speaker button = "get me out of here".
+          // Restricted to the lower half so a near-miss on the button
+          // can't accidentally quit the word.
+          learnReturnToClock(now, LEARN_POST_FEEDBACK_DWELL_MS);
+          return;
         }
       }
       // No tap in time -- nag loop: clock for 2min, then re-show this same
@@ -1221,6 +1283,17 @@ void serviceLearningMode() {
         const uint32_t PULSE_PERIOD_MS = 1600;
         drawListeningDot((float)(now % PULSE_PERIOD_MS) / PULSE_PERIOD_MS);
       }
+      // Independent of anything the Pi says -- a listening turn is bounded.
+      if (now - learnPhaseStartMs > LEARN_LISTEN_MAX_MS) {
+        Serial.println("learning: listen turn timed out -> word screen");
+        stopLearningListen();
+        lastShownText = "";
+        drawWordSettled();
+        learnPhase = LP_WORD_SETTLED;
+        learnPhaseStartMs = now;
+        break;
+      }
+
       if (now - lastPoll > 400) {
         lastPoll = now;
         String status = pollLearningListen();
@@ -1228,7 +1301,11 @@ void serviceLearningMode() {
           lastShownText = learnHeardText;
           drawListeningText(learnHeardText);
         }
-        if (status == "no_speech") {
+        // Anything that isn't an active session ends the turn. Matching
+        // only the two "expected" values was the actual stranding bug:
+        // "idle" (the Pi's state after a service restart) and "" (a failed
+        // poll) both fell through and waited forever.
+        if (status == "no_speech" || status == "idle") {
           // Per spec: back to the same word+synonyms+example screen, not
           // the big-word intro -- the user already knows the word, they
           // just didn't say anything.
