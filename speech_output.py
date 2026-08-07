@@ -31,7 +31,8 @@ PIPER_BIN = Path(os.environ.get("PIPER_BIN", str(Path.home() / "piper/piper/pipe
 PIPER_MODEL = Path(os.environ.get("PIPER_MODEL", str(Path.home() / "piper/voices/en_US-hfc_female-medium.onnx")))
 PIPER_LENGTH_SCALE = os.environ.get("PIPER_LENGTH_SCALE", "1.0")
 
-_lock = threading.Lock()
+_lock = threading.Lock()        # guards the _speech state dict (short holds)
+_synth_lock = threading.Lock()  # serializes actual synthesis (seconds-long holds)
 _speech = {"seq": 0, "text": "", "busy_until": 0.0, "full_text": ""}
 
 
@@ -156,13 +157,18 @@ def _enhance_for_speaker() -> bool:
     and unstressed syllables is also what makes speech sound *connected*
     rather than evenly-processed. norm alone scales the whole clip by one
     gain, which preserves that natural contour instead of erasing it."""
+    # Build into a scratch file, then swap it into place in one atomic
+    # rename. The ESP32 streams SPEECH_WAV over HTTP, so writing sox output
+    # directly to that path let it fetch a half-written file -- audible as
+    # truncated or garbled playback.
+    tmp = SPEECH_WAV.with_suffix(".tmp.wav")
     try:
         subprocess.run(
             [
                 # 44100 Hz matches the ESP32 I2S driver's install-time rate —
                 # the internal-DAC path ignores later sample-rate changes, so
                 # anything else plays back sped up (chipmunk voice).
-                "sox", str(RAW_WAV), "-r", "44100", "-c", "1", str(SPEECH_WAV),
+                "sox", str(RAW_WAV), "-r", "44100", "-c", "1", str(tmp),
                 "highpass", "180",
                 "norm", "-4",
             ],
@@ -170,7 +176,10 @@ def _enhance_for_speaker() -> bool:
             timeout=30,
             capture_output=True,
         )
-        return SPEECH_WAV.is_file() and SPEECH_WAV.stat().st_size > 44
+        if not (tmp.is_file() and tmp.stat().st_size > 44):
+            return False
+        tmp.replace(SPEECH_WAV)   # atomic within the same filesystem
+        return True
     except (FileNotFoundError, subprocess.CalledProcessError) as exc:
         print(f"speech_output: sox failed ({exc}), serving raw synth output")
         try:
@@ -178,6 +187,11 @@ def _enhance_for_speaker() -> bool:
             return SPEECH_WAV.is_file() and SPEECH_WAV.stat().st_size > 44
         except OSError:
             return False
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def synthesize(text: str) -> bool:
@@ -200,24 +214,44 @@ def synthesize(text: str) -> bool:
 
 
 def queue_speech(text: str) -> int:
-    """Synthesize and bump sequence so ESP32 fetches /speech.wav."""
+    """Synthesize and bump sequence so ESP32 fetches /speech.wav.
+
+    Serialized: Piper and sox both write fixed paths (RAW_WAV, SPEECH_WAV),
+    so two overlapping calls used to interleave their writes and produce
+    garbled audio. That was easy to hit in Learning Mode -- tapping the
+    speaker while the pre-render for the same word was still running
+    started a second synthesis of identical text, and finishing a practice
+    round queued feedback audio that could overlap the next word's
+    pre-render.
+    """
     text = (text or "").strip()
     if not text:
         return _speech["seq"]
     # Block the mic right away — synthesis itself takes a few seconds.
     with _lock:
         _speech["busy_until"] = time.time() + 10.0
-    if not synthesize(text):
+
+    with _synth_lock:
+        # Whoever held the lock may have just produced exactly this clip
+        # (the tap-while-preparing case above). Reuse it instead of
+        # re-rendering and overwriting a file that's already correct.
+        if already_synthesized(text):
+            with _lock:
+                _speech["busy_until"] = time.time() + _wav_seconds(SPEECH_WAV) + 1.5
+                return _speech["seq"]
+
+        if not synthesize(text):
+            with _lock:
+                _speech["busy_until"] = 0.0
+            return _speech["seq"]
+
         with _lock:
-            _speech["busy_until"] = 0.0
-        return _speech["seq"]
-    with _lock:
-        _speech["seq"] += 1
-        _speech["text"] = text[:120]
-        _speech["full_text"] = text   # untruncated, for already_synthesized()
-        # ESP32 polls ~4x/sec, then streams; small margin on top of clip length.
-        _speech["busy_until"] = time.time() + _wav_seconds(SPEECH_WAV) + 1.5
-        return _speech["seq"]
+            _speech["seq"] += 1
+            _speech["text"] = text[:120]
+            _speech["full_text"] = text   # untruncated, for already_synthesized()
+            # ESP32 polls ~4x/sec, then streams; small margin on top of clip length.
+            _speech["busy_until"] = time.time() + _wav_seconds(SPEECH_WAV) + 1.5
+            return _speech["seq"]
 
 
 def queue_speech_async(text: str) -> None:
