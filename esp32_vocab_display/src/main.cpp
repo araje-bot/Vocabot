@@ -725,7 +725,7 @@ String urlEncodeLearn(const String &s) {
 // only the very first time this Pi's progress.json is ever used.
 bool fetchLearningWord(bool force) {
   HTTPClient http;
-  http.setConnectTimeout(500);
+  http.setConnectTimeout(3000);
   http.setTimeout(1500);
   String url = piBaseUrl() + "/learning/word";
   if (force) url += "?force=1";
@@ -756,7 +756,7 @@ bool fetchLearningWord(bool force) {
 // synthesis only started on tap and the speaker felt several seconds slow.
 void prepareLearningSpeech() {
   HTTPClient http;
-  http.setConnectTimeout(500);
+  http.setConnectTimeout(3000);
   http.setTimeout(1200);
   http.begin(piBaseUrl() + "/learning/speak");
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
@@ -952,7 +952,7 @@ void learnSpeakWord() {
   // clip. Confirmed in the Pi's access log -- the CYD fetched
   // /speech.wav ~4s after requesting it, while synthesis takes ~6s.
   HTTPClient http;
-  http.setConnectTimeout(1000);
+  http.setConnectTimeout(3000);
   http.setTimeout(25000);   // must exceed worst-case Piper synthesis time
   http.begin(piBaseUrl() + "/learning/speak");
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
@@ -993,7 +993,7 @@ void runLearningCountdown() {
 
 void startLearningListen() {
   HTTPClient http;
-  http.setConnectTimeout(500);
+  http.setConnectTimeout(3000);
   http.setTimeout(1000);
   http.begin(piBaseUrl() + "/learning/listen/start");
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
@@ -1005,7 +1005,7 @@ void startLearningListen() {
 // keeps a recording session open after the screen has moved on.
 void stopLearningListen() {
   HTTPClient http;
-  http.setConnectTimeout(400);
+  http.setConnectTimeout(3000);
   http.setTimeout(800);
   http.begin(piBaseUrl() + "/learning/listen/stop");
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
@@ -1017,7 +1017,7 @@ void stopLearningListen() {
 // | "done" | "" (poll failed -- caller should just try again next tick).
 String pollLearningListen() {
   HTTPClient http;
-  http.setConnectTimeout(400);
+  http.setConnectTimeout(3000);
   http.setTimeout(600);
   http.begin(piBaseUrl() + "/learning/listen/status");
   int code = http.GET();
@@ -1087,22 +1087,39 @@ void drawThinking() {
   tft.setTextDatum(TL_DATUM);
 }
 
+// Retried, unlike the other calls: this is the one request whose failure
+// throws away something the user actually produced. A single dropped
+// connection here showed up as "couldn't reach the Pi" right after they'd
+// spoken a sentence, which is the worst possible moment to lose.
 void submitLearningPractice(const String &attempt) {
-  HTTPClient http;
-  http.setConnectTimeout(500);
-  http.setTimeout(6000);
-  http.begin(piBaseUrl() + "/learning/submit");
-  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   String body = "word_id=" + learnWordId + "&attempt=" + urlEncodeLearn(attempt);
-  http.POST(body);
-  String resp = http.getString();
-  http.end();
-  learnFeedbackText = extractJsonString(resp, "feedback");
-  learnFeedbackPassed = resp.indexOf("\"passed\":true") >= 0;
-  if (learnFeedbackText.length() == 0) {
-    learnFeedbackText = "Couldn't reach the Pi for feedback -- try again next time.";
-    learnFeedbackPassed = false;
+
+  for (int attemptNo = 0; attemptNo < 3; attemptNo++) {
+    esp_task_wdt_reset();
+    ArduinoOTA.handle();
+
+    HTTPClient http;
+    http.setConnectTimeout(3000);
+    http.setTimeout(8000);
+    http.begin(piBaseUrl() + "/learning/submit");
+    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+    int code = http.POST(body);
+    String resp = (code > 0) ? http.getString() : String();
+    http.end();
+
+    if (code == 200) {
+      learnFeedbackText = extractJsonString(resp, "feedback");
+      learnFeedbackPassed = resp.indexOf("\"passed\":true") >= 0;
+      if (learnFeedbackText.length() > 0) return;
+    }
+    Serial.printf("learning: submit try %d failed (HTTP %d)\n", attemptNo + 1, code);
+    // Re-resolve in case the Pi came back on a different address.
+    refreshPiAddress(true);
+    delay(400);
   }
+
+  learnFeedbackText = "I couldn't reach the robot's brain just now. Your next try will still count.";
+  learnFeedbackPassed = false;
 }
 
 void drawLearningFeedback() {
@@ -1667,7 +1684,11 @@ void pollAudio() {
 
 void pollDisplayState() {
   HTTPClient http;
-  http.setConnectTimeout(400);
+  // Deliberately short, unlike the one-shot Learning Mode calls: this runs
+  // ~16x/sec and blocks the main loop, so a long connect timeout would
+  // freeze the UI whenever the Pi is briefly unreachable. It self-retries
+  // constantly, so a dropped poll costs nothing.
+  http.setConnectTimeout(600);
   http.setTimeout(500);
   String url = piBaseUrl() + "/display_state";
   http.begin(url);
@@ -1988,7 +2009,7 @@ void fireCameraButton() {
   if (lastRecording) {
     lastRecording = false;
     HTTPClient httpStop;
-    httpStop.setConnectTimeout(400);
+    httpStop.setConnectTimeout(3000);
     httpStop.setTimeout(600);
     httpStop.begin(piBaseUrl() + "/stop_listen");
     httpStop.POST("");
@@ -2021,7 +2042,7 @@ void fireServoButton() {
   drawMessage("Servo test\n\nAsking the Pi to sweep\nthe servo (GPIO18)...", COLOR_THINKING, "thinking");
 
   HTTPClient http;
-  http.setConnectTimeout(800);
+  http.setConnectTimeout(3000);
   http.setTimeout(4000);
   http.begin(piBaseUrl() + "/test_servo");
   int code = http.POST("");
@@ -2061,7 +2082,7 @@ void fireHomeButton() {
   if (lastRecording) {
     lastRecording = false;
     HTTPClient httpStop;
-    httpStop.setConnectTimeout(400);
+    httpStop.setConnectTimeout(3000);
     httpStop.setTimeout(600);
     httpStop.begin(piBaseUrl() + "/stop_listen");
     httpStop.POST("");
@@ -2108,7 +2129,7 @@ void fireListenButton() {
   lastState = "live";
 
   HTTPClient http;
-  http.setConnectTimeout(400);
+  http.setConnectTimeout(3000);
   http.setTimeout(600);
   http.begin(piBaseUrl() + (stopping ? "/stop_listen" : "/start_listen"));
   int code = http.POST("");
