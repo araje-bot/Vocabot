@@ -395,7 +395,15 @@ bool readTap(int &outX, int &outY) {
     return false;
   }
 
-  if (abs(x - touchStartX) >= DRAG_THRESH_PX || abs(y - touchStartY) >= DRAG_THRESH_PX) {
+  // Much more tolerant than DRAG_THRESH_PX (14): nothing on the screens
+  // that use readTap() is draggable, so there's no drag gesture to protect
+  // -- the only thing this threshold can do here is REJECT real taps.
+  // Resistive panels jitter well past 14px during an ordinary press, which
+  // is why the speaker button felt dead and then randomly worked. Testing
+  // Mode's button bar already needed the same treatment (3x) for the same
+  // reason.
+  const int TAP_JITTER_PX = 45;
+  if (abs(x - touchStartX) >= TAP_JITTER_PX || abs(y - touchStartY) >= TAP_JITTER_PX) {
     touchDragged = true;
   }
   return false;
@@ -644,8 +652,14 @@ void drawClock() {
     char buf[6];
     snprintf(buf, sizeof(buf), "%02d:%02d", ti.tm_hour, ti.tm_min);
     tft.setFreeFont(&FreeSansBold24pt7b);
+    // 24pt is the largest bundled GFX font; setTextSize scales the bitmap
+    // 2x on top of it. Slightly chunkier edges than a true 48pt font would
+    // give, but this is the clock -- being readable across the room matters
+    // more than perfectly crisp glyph edges.
+    tft.setTextSize(2);
     tft.setTextColor(TFT_WHITE, COLOR_BG);
     tft.drawString(buf, tft.width() / 2, tft.height() / 2);
+    tft.setTextSize(1);
   } else {
     tft.setFreeFont(&FreeSans12pt7b);
     tft.setTextColor(tft.color565(140, 140, 140), COLOR_BG);
@@ -803,10 +817,25 @@ void animateWordToCorner() {
   if (sprOk) spr.deleteSprite();
 }
 
+// Redrawn: the first version's two overlapping triangles didn't read as a
+// speaker cone at all. This is the conventional silhouette -- a small
+// rectangular neck plus a proper trapezoidal cone -- with two sound arcs so
+// its purpose is obvious without a text label.
 void drawSpeakerIcon(int cx, int cy, uint16_t color) {
-  tft.fillRect(cx - 10, cy - 5, 6, 10, color);
-  tft.fillTriangle(cx - 4, cy - 5, cx - 4, cy + 5, cx + 5, cy - 10, color);
-  tft.fillTriangle(cx - 4, cy + 5, cx + 5, cy - 10, cx + 5, cy + 10, color);
+  // Body: neck + cone, shifted left to leave room for the arcs.
+  int bx = cx - 6;
+  tft.fillRect(bx - 8, cy - 4, 6, 8, color);                                  // neck
+  tft.fillTriangle(bx - 2, cy - 4, bx - 2, cy + 4, bx + 6, cy - 11, color);   // cone (upper)
+  tft.fillTriangle(bx - 2, cy + 4, bx + 6, cy - 11, bx + 6, cy + 11, color);  // cone (lower)
+  // Sound arcs -- drawn as partial circles so they read as waves.
+  for (int r = 7; r <= 12; r += 5) {
+    for (int a = -50; a <= 50; a += 6) {
+      float rad = a * DEG_TO_RAD;
+      int px = bx + 8 + (int)(cosf(rad) * r);
+      int py = cy + (int)(sinf(rad) * r);
+      tft.fillCircle(px, py, 1, color);
+    }
+  }
 }
 
 // Real button (rounded rect + icon), matching Testing Mode's button bar --
@@ -968,16 +997,38 @@ String pollLearningListen() {
   return extractJsonString(body, "status");
 }
 
-void drawListeningFrame(bool dotOn) {
+// Blends two RGB565 colors. Used for every soft fade in this firmware --
+// hard on/off toggles read as glitchy flicker rather than as animation.
+uint16_t lerpColor565(uint16_t c1, uint16_t c2, float t) {
+  if (t <= 0.0f) return c1;
+  if (t >= 1.0f) return c2;
+  int r1 = (c1 >> 11) & 0x1F, g1 = (c1 >> 5) & 0x3F, b1 = c1 & 0x1F;
+  int r2 = (c2 >> 11) & 0x1F, g2 = (c2 >> 5) & 0x3F, b2 = c2 & 0x1F;
+  return (uint16_t)((((int)(r1 + (r2 - r1) * t)) << 11) |
+                    (((int)(g1 + (g2 - g1) * t)) << 5) |
+                    ((int)(b1 + (b2 - b1) * t)));
+}
+
+// Static text stays put; only the dot's COLOR changes, eased smoothly
+// between background and green. Nothing is erased and redrawn, so there's
+// no flicker -- the dot just breathes. `phase` is 0..1 through one cycle.
+void drawListeningDot(float phase) {
+  // Cosine gives an inherently ease-in/ease-out curve (slow at both
+  // extremes, fastest through the middle) -- no easing function needed.
+  float t = (1.0f - cosf(phase * 2.0f * PI)) / 2.0f;
+  uint16_t dim = tft.color565(12, 40, 20);   // never fully off; it's a pulse, not a blink
+  uint16_t bright = tft.color565(80, 255, 120);
+  tft.fillCircle(tft.width() / 2 + 68, 28, 6, lerpColor565(dim, bright, t));
+}
+
+void drawListeningFrame() {
   tft.fillRect(0, 0, tft.width(), 55, COLOR_BG);
   tft.setTextDatum(MC_DATUM);
   tft.setFreeFont(&FreeSans12pt7b);
   tft.setTextColor(TFT_WHITE, COLOR_BG);
   tft.drawString("Listening...", tft.width() / 2 - 10, 28);
-  if (dotOn) {
-    tft.fillCircle(tft.width() / 2 + 68, 28, 6, tft.color565(80, 255, 120));
-  }
   tft.setTextDatum(TL_DATUM);
+  drawListeningDot(0.0f);
 }
 
 void drawListeningText(const String &text) {
@@ -1100,8 +1151,15 @@ void serviceLearningMode() {
     case LP_WORD_SETTLED: {
       int x, y;
       if (readTap(x, y)) {
-        int sx = learnSpeakerX(), sy = learnSpeakerY();
-        if (abs(x - sx) < 28 && abs(y - sy) < 28) {
+        // Hit box is deliberately padded well beyond the drawn button --
+        // resistive touch coordinates are noisy, and there is nothing else
+        // tappable on this screen for a generous target to conflict with.
+        const int PAD = 22;
+        int bx = learnSpeakerBtnX(), by2 = learnSpeakerBtnY();
+        bool hit = x >= bx - PAD && x <= bx + LEARN_SPK_W + PAD &&
+                   y >= by2 - PAD && y <= by2 + LEARN_SPK_H + PAD;
+        if (hit) {
+          drawSpeakerButton(true);   // immediate visual ack -- it never felt like it registered
           learnSpeakWord();
           learnPhase = LP_SPEAKING;
           learnPhaseStartMs = now;
@@ -1128,7 +1186,7 @@ void serviceLearningMode() {
           runLearningCountdown();
           learnHeardText = "";
           startLearningListen();
-          drawListeningFrame(true);
+          drawListeningFrame();
           learnPhase = LP_LISTENING;
           learnPhaseStartMs = now;
         }
@@ -1138,13 +1196,13 @@ void serviceLearningMode() {
 
     case LP_LISTENING: {
       static uint32_t lastPoll = 0;
-      static uint32_t lastBlink = 0;
-      static bool dotOn = true;
+      static uint32_t lastPulse = 0;
       static String lastShownText;
-      if (now - lastBlink > 600) {
-        lastBlink = now;
-        dotOn = !dotOn;
-        drawListeningFrame(dotOn);
+      // ~15fps color-only update: smooth breathing rather than a toggle.
+      if (now - lastPulse > 65) {
+        lastPulse = now;
+        const uint32_t PULSE_PERIOD_MS = 1600;
+        drawListeningDot((float)(now % PULSE_PERIOD_MS) / PULSE_PERIOD_MS);
       }
       if (now - lastPoll > 400) {
         lastPoll = now;

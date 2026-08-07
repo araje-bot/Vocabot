@@ -414,7 +414,7 @@ def transcribe_wav(path: Path, on_partial: Callable[[str], None] | None = None) 
     return text
 
 
-AUTO_STOP_SILENCE_SEC = float(os.environ.get("AUTO_STOP_SILENCE_SEC", "5.5"))
+AUTO_STOP_SILENCE_SEC = float(os.environ.get("AUTO_STOP_SILENCE_SEC", "4.0"))
 # ^ Raised from 3.5s after confirmed premature cutoffs mid-sentence (log
 # showed a real session ending on "...text and" -- clearly not done). This
 # app is specifically for non-native speakers, who often pause longer than
@@ -438,6 +438,7 @@ AUTO_STOP_SILENCE_SEC = float(os.environ.get("AUTO_STOP_SILENCE_SEC", "5.5"))
 # floor each session, plus hysteresis below, is the fix.
 _VOICE_CALIB_SEC = 0.6          # sample the room before trusting the threshold
 _VOICE_CALIB_PERCENTILE = 30    # low percentile: robust if the user talks over calibration
+_VOICE_NOISE_CEIL_PCT = 75      # upper percentile -- how loud the room gets on its own
 _VOICE_NOISE_MULT = 2.2         # speech must clearly exceed the floor
 _VOICE_RMS_MIN = 180.0          # never get so sensitive that hiss counts as speech
 _VOICE_RMS_MAX = 900.0          # never get so deaf that normal speech is missed
@@ -449,11 +450,22 @@ _VOICE_RMS_MAX = 900.0          # never get so deaf that normal speech is missed
 # someone sitting slightly back from the mic -- raising the threshold
 # instead (the previous approach) just made it deaf to them.
 _VOICE_START_CHUNKS = 3
-# Once someone IS talking, a lower bar keeps them talking. Without this,
-# the naturally quieter tail of a sentence dips under the start-of-speech
-# threshold and the silence timer starts running mid-utterance -- the
-# direct cause of "it stops before I finish".
-_VOICE_CONTINUE_RATIO = 0.55
+# Silence detection runs on a SMOOTHED energy level, not raw per-chunk RMS.
+#
+# Per-chunk RMS is far too spiky to threshold directly: measured against a
+# real recording of this room, 52% of pure-silence chunks exceeded a
+# reasonable continue-threshold, so "any loud chunk resets the timer" meant
+# the timer never accumulated and the session literally never stopped.
+# An exponential moving average (~100ms time constant) collapses those
+# spikes while tracking sustained speech closely, which is the actual
+# distinction that matters here. The threshold is set from the room's own
+# upper noise percentile so it sits above how loud the room gets by itself.
+_VOICE_EMA_ALPHA = 0.15
+_VOICE_SILENCE_MULT = 1.45      # applied to the measured noise ceiling
+# ^ 1.25 was verified insufficient: replaying the real room recording, the
+# smoothed noise level still peaked at 398 against a 382 threshold, so
+# noise alone kept nudging the timer. 1.45 clears the measured peak.
+_VOICE_SILENCE_MIN = 220.0
 _VOICE_RMS_THRESHOLD = float(os.environ.get("VOICE_RMS_THRESHOLD", "0")) or None
 # ^ Set VOICE_RMS_THRESHOLD to a number to pin it and skip calibration
 # entirely (debugging escape hatch); leave unset for the adaptive path.
@@ -603,9 +615,11 @@ def listen_live(
         # fixed threshold can't work on this hardware).
         pinned = _VOICE_RMS_THRESHOLD is not None
         voice_threshold = _VOICE_RMS_THRESHOLD if pinned else _VOICE_RMS_MAX
+        silence_threshold = _VOICE_RMS_MAX
         calibrated = pinned
         calib_samples: list[float] = []
-        loud_run = 0  # consecutive chunks above threshold, for _VOICE_START_CHUNKS
+        loud_run = 0   # consecutive chunks above threshold, for _VOICE_START_CHUNKS
+        rms_ema = 0.0  # smoothed energy -- drives silence detection
 
         while stop_event is None or not stop_event.is_set():
             chunk = source.read(chunk_bytes)
@@ -642,18 +656,27 @@ def listen_live(
 
             chunk_rms = _rms(chunk)
 
+            rms_ema = (
+                chunk_rms if rms_ema == 0.0
+                else rms_ema * (1.0 - _VOICE_EMA_ALPHA) + chunk_rms * _VOICE_EMA_ALPHA
+            )
+
             if not calibrated:
                 calib_samples.append(chunk_rms)
                 if now - session_start >= _VOICE_CALIB_SEC:
                     floor = _percentile(calib_samples, _VOICE_CALIB_PERCENTILE)
+                    ceil = _percentile(calib_samples, _VOICE_NOISE_CEIL_PCT)
                     voice_threshold = min(
                         max(floor * _VOICE_NOISE_MULT, _VOICE_RMS_MIN), _VOICE_RMS_MAX
                     )
+                    silence_threshold = min(
+                        max(ceil * _VOICE_SILENCE_MULT, _VOICE_SILENCE_MIN), _VOICE_RMS_MAX
+                    )
                     calibrated = True
                     log.info(
-                        "listen_live: noise floor p%d=%.0f -> threshold=%.0f (continue=%.0f)",
-                        _VOICE_CALIB_PERCENTILE, floor, voice_threshold,
-                        voice_threshold * _VOICE_CONTINUE_RATIO,
+                        "listen_live: noise p%d=%.0f p%d=%.0f -> start=%.0f silence=%.0f(ema)",
+                        _VOICE_CALIB_PERCENTILE, floor, _VOICE_NOISE_CEIL_PCT, ceil,
+                        voice_threshold, silence_threshold,
                     )
                 # Don't run voice detection on the calibration window itself
                 # -- but DO keep feeding Vosk below, so nothing spoken during
@@ -662,33 +685,38 @@ def listen_live(
 
             rms_log_counter[0] += 1
             if rms_log_counter[0] % 15 == 0:
-                log.info("listen_live: rms=%.0f (threshold=%.0f)", chunk_rms, voice_threshold)
+                log.info(
+                    "listen_live: rms=%.0f ema=%.0f (start=%.0f silence=%.0f)",
+                    chunk_rms, rms_ema, voice_threshold, silence_threshold,
+                )
 
-            # Hysteresis: it takes a clear signal to START counting as
-            # speech, but only a much weaker one to KEEP counting -- so the
-            # quiet tail of a sentence doesn't get mistaken for silence.
-            active_threshold = (
-                voice_threshold * _VOICE_CONTINUE_RATIO if any_voice_detected else voice_threshold
-            )
-
-            if calibrated and chunk_rms > active_threshold:
-                if any_voice_detected:
-                    last_voice_ms = time.time()   # already talking: sustain immediately
-                else:
-                    loud_run += 1
-                    if loud_run >= _VOICE_START_CHUNKS:
-                        any_voice_detected = True
-                        last_voice_ms = time.time()
+            # Two separate decisions, deliberately using different signals:
+            #  * STARTING speech keys off raw per-chunk RMS (needs several
+            #    consecutive loud chunks) -- responsive to speech onset.
+            #  * STAYING in speech keys off the smoothed EMA -- stable, so
+            #    neither a noise spike nor a brief quiet syllable flips it.
+            if calibrated and any_voice_detected:
+                if rms_ema > silence_threshold:
+                    last_voice_ms = time.time()
+            elif calibrated and chunk_rms > voice_threshold:
+                loud_run += 1
+                if loud_run >= _VOICE_START_CHUNKS:
+                    any_voice_detected = True
+                    last_voice_ms = time.time()
             else:
                 loud_run = 0   # run broken -- an isolated spike isn't speech
-                if (
-                    calibrated
-                    and auto_stop_silence_sec is not None
-                    and any_voice_detected
-                    and time.time() - last_voice_ms > auto_stop_silence_sec
-                ):
-                    log.info("listen_live: auto-stop after %.1fs silence", auto_stop_silence_sec)
-                    break
+
+            # last_voice_ms only advances while the smoothed level is above
+            # the silence threshold, so this fires exactly when the room has
+            # genuinely been quiet for the full window.
+            if (
+                calibrated
+                and auto_stop_silence_sec is not None
+                and any_voice_detected
+                and time.time() - last_voice_ms > auto_stop_silence_sec
+            ):
+                log.info("listen_live: auto-stop after %.1fs silence", auto_stop_silence_sec)
+                break
 
             if (
                 no_speech_timeout_sec is not None
