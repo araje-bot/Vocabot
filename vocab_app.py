@@ -1399,7 +1399,13 @@ def learning_speak():
         return jsonify(ok=False, error="unknown word_id"), 400
     example = word.get("example_sentence", "")
     text = f"{word['word']}. For example: {example}" if example else word["word"]
-    speech_output.queue_speech_async(text)
+    # SYNCHRONOUS on purpose (unlike the _async used elsewhere): this only
+    # returns once Piper has actually written the WAV. The async version
+    # returns instantly, which left the CYD guessing when the file was
+    # ready -- it raced synthesis and played the PREVIOUS clip instead
+    # (tapping the speaker would say the last round's feedback line).
+    # Flask runs threaded, so blocking this one request is harmless.
+    speech_output.queue_speech(text)
     return jsonify(ok=True)
 
 

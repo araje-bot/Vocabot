@@ -630,7 +630,9 @@ const uint32_t LEARN_FIRST_WORD_DWELL_MS = 5000;
 const uint32_t LEARN_POST_FEEDBACK_DWELL_MS = 30000;
 const uint32_t LEARN_FORCE_EXTRA_MS = 3000;     // ...then force one if none is due yet
 const uint32_t LEARN_RETRY_MS = 120000;         // 2min: word-screen<->clock nag loop
-const uint32_t LEARN_BIG_WORD_MS = 1400;        // how long the word sits big/centered
+// Long enough for the user to actually read the word and start forming a
+// sentence before the rest of the screen arrives.
+const uint32_t LEARN_BIG_WORD_MS = 7000;
 const uint32_t LEARN_POST_SPEECH_WAIT_MS = 13000;
 const uint32_t LEARN_COUNTDOWN_STEP_MS = 800;
 const uint32_t LEARN_PRE_FEEDBACK_WAIT_MS = 3500;
@@ -651,15 +653,15 @@ void drawClock() {
   if (getLocalTime(&ti, 200)) {
     char buf[6];
     snprintf(buf, sizeof(buf), "%02d:%02d", ti.tm_hour, ti.tm_min);
-    tft.setFreeFont(&FreeSansBold24pt7b);
-    // 24pt is the largest bundled GFX font; setTextSize scales the bitmap
-    // 2x on top of it. Slightly chunkier edges than a true 48pt font would
-    // give, but this is the clock -- being readable across the room matters
-    // more than perfectly crisp glyph edges.
-    tft.setTextSize(2);
+    // Font 8: a real 75px digits-only face, drawn at native size. The
+    // previous approach (24pt GFX font + setTextSize(2)) doubled the
+    // bitmap by pixel replication, which is what made the digits look
+    // blocky -- scaling a bitmap font can't invent edge detail.
+    tft.setTextFont(8);
+    tft.setTextSize(1);
     tft.setTextColor(TFT_WHITE, COLOR_BG);
     tft.drawString(buf, tft.width() / 2, tft.height() / 2);
-    tft.setTextSize(1);
+    tft.setTextFont(1);
   } else {
     tft.setFreeFont(&FreeSans12pt7b);
     tft.setTextColor(tft.color565(140, 140, 140), COLOR_BG);
@@ -865,10 +867,14 @@ String capFirst(const String &s) {
 
 void drawWordSettled() {
   tft.fillScreen(COLOR_BG);
-  tft.setFreeFont(&FreeSansBold24pt7b);
+  // 18pt, not the 24pt used while it's centered -- this is the settled
+  // reference position, so it should sit back and leave the synonyms and
+  // example room. The step down from 24pt also lands right as the slide
+  // animation finishes, which is what sells the "shrink into the corner".
+  tft.setFreeFont(&FreeSansBold18pt7b);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(TFT_WHITE, COLOR_BG);
-  tft.drawString(capFirst(learnWord), PAD_X, 12);
+  tft.drawString(capFirst(learnWord), PAD_X, 14);
 
   drawSpeakerButton(false);
 
@@ -892,24 +898,6 @@ void drawWordSettled() {
   }
 }
 
-// Reads speak_seq from /display_state. The Pi only bumps this AFTER Piper
-// finishes synthesizing (see queue_speech in speech_output.py), which makes
-// it the reliable "the new clip actually exists now" signal.
-uint32_t fetchSpeakSeq() {
-  HTTPClient http;
-  http.setConnectTimeout(400);
-  http.setTimeout(700);
-  http.begin(piBaseUrl() + "/display_state");
-  int code = http.GET();
-  if (code != 200) {
-    http.end();
-    return 0;
-  }
-  String body = http.getString();
-  http.end();
-  return (uint32_t)extractJsonInt(body, "speak_seq");
-}
-
 // Speaker-tap: ask the Pi to synthesize (word + example), then WAIT for
 // speak_seq to actually advance before playing.
 //
@@ -920,28 +908,29 @@ uint32_t fetchSpeakSeq() {
 // "Great work!" instead of the word. Polling the sequence number fixes
 // that at the source rather than by lengthening the guess.
 void learnSpeakWord() {
-  uint32_t before = fetchSpeakSeq();
-
+  // /learning/speak is synchronous on the Pi -- it doesn't respond until
+  // Piper has finished writing the WAV. So a 200 here means the file is
+  // genuinely ready and we can just play it.
+  //
+  // This replaces a speak_seq polling scheme that had a real race: if the
+  // pre-POST sequence read failed it returned 0, and then ANY successful
+  // read afterwards compared unequal to 0 and looked like "synthesis
+  // done", so playback fired immediately on the previous round's stale
+  // clip. Confirmed in the Pi's access log -- the CYD fetched
+  // /speech.wav ~4s after requesting it, while synthesis takes ~6s.
   HTTPClient http;
-  http.setConnectTimeout(500);
-  http.setTimeout(1000);
+  http.setConnectTimeout(1000);
+  http.setTimeout(25000);   // must exceed worst-case Piper synthesis time
   http.begin(piBaseUrl() + "/learning/speak");
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-  http.POST("word_id=" + learnWordId);
+  int code = http.POST("word_id=" + learnWordId);
   http.end();
 
-  uint32_t waitStart = millis();
-  while (millis() - waitStart < 12000) {
-    esp_task_wdt_reset();
-    ArduinoOTA.handle();
-    delay(250);
-    uint32_t now_seq = fetchSpeakSeq();
-    if (now_seq != 0 && now_seq != before) {
-      playSpeechFromPi();
-      return;
-    }
+  if (code == 200) {
+    playSpeechFromPi();
+  } else {
+    Serial.printf("learning: /learning/speak failed (HTTP %d)\n", code);
   }
-  Serial.println("learning: speak timed out waiting for synthesis");
 }
 
 // "Let's practice..." + cinematic 3-2-1. Blocking (~3.5s total) -- a short
