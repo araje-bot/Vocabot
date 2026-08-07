@@ -2,7 +2,7 @@
   ESP32-2432S032 vocab satellite display (ILI9341 — verified working).
 
   VS Code / PlatformIO:
-    1. Open this folder (esp32_vocab_display) in VS Code / Cursor
+    1. Open this folder (display-firmware) in VS Code / Cursor
     2. Edit include/wifi_config.h  → 2.4 GHz SSID + password
     3. PlatformIO: Build → Upload → Monitor (115200)
 

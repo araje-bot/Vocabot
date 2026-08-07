@@ -3,3 +3,5 @@ __pycache__/
 .DS_Store
 .pio/
 venv-vocab/
+*.FCBak
+progress.json

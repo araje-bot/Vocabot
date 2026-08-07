@@ -17,21 +17,21 @@ connected to the same network:
 Raspberry Pi 4  <---- Wi-Fi (HTTP polling) ---->  ESP32-2432S032R
 (mic, ASR, word-check,                            (own screen, own touch,
  feedback logic, Flask                             own Wi-Fi radio --
- server on the Pi)                                 runs esp32_vocab_display.ino)
+ server on the Pi)                                 runs display-firmware/src/main.cpp)
 ```
 
-- Pi runs the Flask app (`vocab_app.py` + a `/display_state` and
-  `/touch_next` endpoint, same pattern already built into
-  `round_display_chat.py`).
+- Pi runs the Flask app (`robot-brain/vocab_app.py`), which exposes
+  `/display_state`, `/touch_next`, and the Learning Mode `/learning/*`
+  endpoints the ESP32 polls.
 - ESP32 polls `http://<pi-ip-or-hostname>:<port>/display_state` a few times
   a second and renders whatever text comes back using `TFT_eSPI`.
 - Touching the ESP32 screen POSTs to `/touch_next` on the Pi.
 - **Both devices need their own power** (Pi via USB-C, ESP32 via its own
   USB-C) and both need to be joined to the same Wi-Fi network. There is no
   cable between them.
-- See `esp32_vocab_display/SETUP.md` for the ESP32-side flashing steps, and
-  fill in the Wi-Fi credentials + Pi hostname/IP in
-  `esp32_vocab_display.ino` before flashing.
+- See `display-firmware/SETUP.md` for the ESP32-side flashing steps, and
+  fill in the Wi-Fi credentials in `display-firmware/include/wifi_config.h`
+  before flashing.
 
 Everything below this line is about what genuinely **does** connect to the
 Pi's physical pins/ports.
