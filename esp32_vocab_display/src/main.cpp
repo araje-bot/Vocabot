@@ -442,10 +442,21 @@ void runSplashScreen() {
     x += charW[i];
   }
   int baseY = tft.height() / 2 - th / 2;
-  // Cell each letter redraws within -- tall enough to cover its full
-  // bounce travel so the clear-then-redraw never leaves a trailing smear.
   int cellTop = baseY - SPLASH_BOUNCE_AMPLITUDE - 1;
   int cellH = th + SPLASH_BOUNCE_AMPLITUDE * 2 + 2;
+
+  // Compose every frame off-screen and blit it in ONE push. The previous
+  // version erased each letter's cell and immediately redrew it directly
+  // on the panel, which leaves the glyph genuinely absent for part of
+  // every frame -- that gap is the per-letter blinking. Double-buffering
+  // removes the gap entirely: the panel only ever shows complete frames.
+  TFT_eSprite spr = TFT_eSprite(&tft);
+  spr.setColorDepth(16);
+  bool sprOk = spr.createSprite(totalW + 2, cellH) != nullptr;
+  if (sprOk) {
+    spr.setFreeFont(&FreeSansBold24pt7b);
+    spr.setTextDatum(TL_DATUM);
+  }
 
   uint32_t start = millis();
   uint32_t lastFrame = 0;
@@ -464,17 +475,32 @@ void runSplashScreen() {
       firstFrame = false;
       lastFrame = now;
       float t = (now - start) / 1000.0f;
-      tft.setTextColor(TFT_WHITE, COLOR_BG);
-      for (int i = 0; i < n; i++) {
-        float phase = t * SPLASH_BOUNCE_SPEED - i * SPLASH_BOUNCE_PHASE_STEP;
-        int y = baseY - (int)(SPLASH_BOUNCE_AMPLITUDE * sinf(phase));
-        tft.fillRect(charX[i], cellTop, charW[i] + 1, cellH, COLOR_BG);
-        char buf[2] = {SPLASH_WORD[i], 0};
-        tft.drawString(buf, charX[i], y);
+      if (sprOk) {
+        spr.fillSprite(COLOR_BG);
+        spr.setTextColor(TFT_WHITE, COLOR_BG);
+        for (int i = 0; i < n; i++) {
+          float phase = t * SPLASH_BOUNCE_SPEED - i * SPLASH_BOUNCE_PHASE_STEP;
+          int y = baseY - (int)(SPLASH_BOUNCE_AMPLITUDE * sinf(phase));
+          char buf[2] = {SPLASH_WORD[i], 0};
+          spr.drawString(buf, charX[i] - charX[0], y - cellTop);
+        }
+        spr.pushSprite(charX[0], cellTop);
+      } else {
+        // Low-memory fallback: the old erase-then-draw path. Blinks, but
+        // only if the sprite couldn't be allocated at all.
+        tft.setTextColor(TFT_WHITE, COLOR_BG);
+        for (int i = 0; i < n; i++) {
+          float phase = t * SPLASH_BOUNCE_SPEED - i * SPLASH_BOUNCE_PHASE_STEP;
+          int y = baseY - (int)(SPLASH_BOUNCE_AMPLITUDE * sinf(phase));
+          tft.fillRect(charX[i], cellTop, charW[i] + 1, cellH, COLOR_BG);
+          char buf[2] = {SPLASH_WORD[i], 0};
+          tft.drawString(buf, charX[i], y);
+        }
       }
     }
     delay(1);  // yield -- a tight busy-loop here would starve the idle task
   }
+  if (sprOk) spr.deleteSprite();
 
   // End settled, all letters level, at rest.
   tft.fillRect(charX[0], cellTop, totalW + 1, cellH, COLOR_BG);
@@ -579,6 +605,7 @@ enum LearnPhase {
 LearnPhase learnPhase = LP_CLOCK;
 uint32_t learnPhaseStartMs = 0;
 bool learnRetryPending = false;  // true = LP_CLOCK is a 2min retry wait, not idle polling
+uint32_t learnClockDwellMs = 0;  // min time on the clock before the next word
 
 String learnWordId, learnWord, learnPos, learnSyn1, learnSyn2, learnExample;
 String learnFeedbackText;
@@ -586,7 +613,14 @@ bool learnFeedbackPassed = false;
 String learnHeardText;  // live captions during LP_LISTENING
 
 const uint32_t LEARN_WORD_POLL_MS = 2000;       // idle-clock: how often to check for a word
-const uint32_t LEARN_FORCE_AFTER_MS = 8000;     // ...and force one if nothing's due by then
+// How long the clock stays up before a word may appear. Two different
+// values by design: entering the mode should surface a word quickly (demo
+// requirement: within ~10s), but after finishing a practice round the
+// clock should actually be the resting state for a while instead of
+// immediately serving the next word.
+const uint32_t LEARN_FIRST_WORD_DWELL_MS = 5000;
+const uint32_t LEARN_POST_FEEDBACK_DWELL_MS = 30000;
+const uint32_t LEARN_FORCE_EXTRA_MS = 3000;     // ...then force one if none is due yet
 const uint32_t LEARN_RETRY_MS = 120000;         // 2min: word-screen<->clock nag loop
 const uint32_t LEARN_BIG_WORD_MS = 1400;        // how long the word sits big/centered
 const uint32_t LEARN_POST_SPEECH_WAIT_MS = 13000;
@@ -691,12 +725,14 @@ bool fetchLearningWord(bool force) {
   return learnWordId.length() > 0;
 }
 
+String capFirst(const String &s);
+
 void drawWordBig() {
   tft.fillScreen(COLOR_BG);
   tft.setFreeFont(&FreeSansBold24pt7b);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(TFT_WHITE, COLOR_BG);
-  tft.drawString(learnWord, tft.width() / 2, tft.height() / 2);
+  tft.drawString(capFirst(learnWord), tft.width() / 2, tft.height() / 2);
   tft.setTextDatum(TL_DATUM);
 }
 
@@ -708,14 +744,36 @@ void drawWordBig() {
 // swap at the end, timed to land right as the motion settles rather than
 // as a jarring mid-flight jump.
 void animateWordToCorner() {
+  String shown = capFirst(learnWord);
   tft.setFreeFont(&FreeSansBold24pt7b);
-  int tw = tft.textWidth(learnWord);
+  int tw = tft.textWidth(shown);
   int th = tft.fontHeight();
   int startX = tft.width() / 2 - tw / 2;
   int startY = tft.height() / 2 - th / 2;
   int endX = PAD_X;
-  int endY = 6;
-  const int steps = 12;
+  int endY = 12;   // matches drawWordSettled's resting position
+  int bw = tw + 2, bh = th + 2;
+
+  // Render the word ONCE into a sprite, then just move it. The previous
+  // version did a full fillScreen() every frame and redrew the text --
+  // 76800 pixels of erase per step, with the glyph fully absent for part
+  // of each frame, which is exactly the flashing that made this
+  // unpleasant to look at. Now the glyph is never erased at all: each
+  // step pushes it at its new spot first, then clears only the L-shaped
+  // trail it just vacated.
+  TFT_eSprite spr = TFT_eSprite(&tft);
+  spr.setColorDepth(16);
+  bool sprOk = spr.createSprite(bw, bh) != nullptr;
+  if (sprOk) {
+    spr.fillSprite(COLOR_BG);
+    spr.setFreeFont(&FreeSansBold24pt7b);
+    spr.setTextDatum(TL_DATUM);
+    spr.setTextColor(TFT_WHITE, COLOR_BG);
+    spr.drawString(shown, 0, 0);
+  }
+
+  const int steps = 16;
+  int prevX = startX, prevY = startY;
   for (int i = 0; i <= steps; i++) {
     esp_task_wdt_reset();
     ArduinoOTA.handle();
@@ -723,12 +781,26 @@ void animateWordToCorner() {
     float e = 1.0f - (1.0f - t) * (1.0f - t);  // ease-out -- settles, doesn't overshoot
     int x = startX + (int)((endX - startX) * e);
     int y = startY + (int)((endY - startY) * e);
-    tft.fillScreen(COLOR_BG);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(TFT_WHITE, COLOR_BG);
-    tft.drawString(learnWord, x, y);
-    delay(30);
+
+    if (sprOk) {
+      spr.pushSprite(x, y);
+      int dx = prevX - x;   // motion is up-and-left, so both are >= 0
+      int dy = prevY - y;
+      if (dx > 0) tft.fillRect(x + bw, y, dx, dy + bh, COLOR_BG);
+      if (dy > 0) tft.fillRect(x, y + bh, dx + bw, dy, COLOR_BG);
+    } else {
+      // Sprite alloc failed -- fall back to erase-then-draw. Flickers, but
+      // only on a low-memory path that shouldn't normally happen.
+      tft.fillRect(prevX, prevY, bw, bh, COLOR_BG);
+      tft.setTextDatum(TL_DATUM);
+      tft.setTextColor(TFT_WHITE, COLOR_BG);
+      tft.drawString(shown, x, y);
+    }
+    prevX = x;
+    prevY = y;
+    delay(25);
   }
+  if (sprOk) spr.deleteSprite();
 }
 
 void drawSpeakerIcon(int cx, int cy, uint16_t color) {
@@ -737,41 +809,90 @@ void drawSpeakerIcon(int cx, int cy, uint16_t color) {
   tft.fillTriangle(cx - 4, cy + 5, cx + 5, cy - 10, cx + 5, cy + 10, color);
 }
 
-int learnSpeakerX() { return tft.width() - 30; }
-int learnSpeakerY() { return 24; }
+// Real button (rounded rect + icon), matching Testing Mode's button bar --
+// a bare floating icon didn't read as tappable and its hit box was too
+// small to hit reliably.
+const int LEARN_SPK_W = 60;
+const int LEARN_SPK_H = 44;
+int learnSpeakerBtnX() { return tft.width() - LEARN_SPK_W - 8; }
+int learnSpeakerBtnY() { return 8; }
+int learnSpeakerX() { return learnSpeakerBtnX() + LEARN_SPK_W / 2; }
+int learnSpeakerY() { return learnSpeakerBtnY() + LEARN_SPK_H / 2; }
+
+void drawSpeakerButton(bool pressed) {
+  uint16_t fill = pressed ? tft.color565(20, 60, 110) : tft.color565(30, 90, 160);
+  tft.fillRoundRect(learnSpeakerBtnX(), learnSpeakerBtnY(), LEARN_SPK_W, LEARN_SPK_H, 8, fill);
+  drawSpeakerIcon(learnSpeakerX(), learnSpeakerY(), TFT_WHITE);
+}
+
+// Bitmap fonts have no built-in casing control, and the word bank stores
+// everything lowercase -- capitalize for display only.
+String capFirst(const String &s) {
+  if (s.length() == 0) return s;
+  String out = s;
+  out.setCharAt(0, toupper(out.charAt(0)));
+  return out;
+}
 
 void drawWordSettled() {
   tft.fillScreen(COLOR_BG);
   tft.setFreeFont(&FreeSansBold24pt7b);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(TFT_WHITE, COLOR_BG);
-  tft.drawString(learnWord, PAD_X, 6);
+  tft.drawString(capFirst(learnWord), PAD_X, 12);
 
-  drawSpeakerIcon(learnSpeakerX(), learnSpeakerY(), TFT_WHITE);
+  drawSpeakerButton(false);
 
-  int y = 70;
+  int y = 74;
   tft.setFreeFont(&FreeSans12pt7b);
   tft.setTextColor(tft.color565(140, 180, 255), COLOR_BG);
-  String synLine = learnSyn1;
-  if (learnSyn2.length()) synLine += (synLine.length() ? "   " : "") + learnSyn2;
+  String synLine = capFirst(learnSyn1);
+  if (learnSyn2.length()) {
+    synLine += (synLine.length() ? "   " : "") + capFirst(learnSyn2);
+  }
   if (synLine.length()) tft.drawString(synLine, PAD_X, y);
 
   y += 38;
   tft.setTextColor(TFT_WHITE, COLOR_BG);
   String lines[2];
   int n = buildWrappedLines(tft, learnExample, contentWidth(), lines, 2);
+  tft.setTextDatum(TL_DATUM);  // buildWrappedLines resets the datum -- restore it
   for (int i = 0; i < n; i++) {
     tft.drawString(lines[i], PAD_X, y);
     y += 26;
   }
 }
 
-// Speaker-tap: tell the Pi to synthesize (word + example), give Piper a
-// moment to actually produce the file, then fetch+play it the same way
-// Testing Mode does. Blocking (~1.8s) -- a short, deliberate, one-time
-// wait, consistent with other blocking waits already in this file (e.g.
-// fireServoButton()'s delay(1800)).
+// Reads speak_seq from /display_state. The Pi only bumps this AFTER Piper
+// finishes synthesizing (see queue_speech in speech_output.py), which makes
+// it the reliable "the new clip actually exists now" signal.
+uint32_t fetchSpeakSeq() {
+  HTTPClient http;
+  http.setConnectTimeout(400);
+  http.setTimeout(700);
+  http.begin(piBaseUrl() + "/display_state");
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    return 0;
+  }
+  String body = http.getString();
+  http.end();
+  return (uint32_t)extractJsonInt(body, "speak_seq");
+}
+
+// Speaker-tap: ask the Pi to synthesize (word + example), then WAIT for
+// speak_seq to actually advance before playing.
+//
+// The previous version just slept 1800ms and played /speech.wav blind. If
+// Piper hadn't finished yet (it usually hadn't), that fetched whatever
+// clip was still on disk from the previous cycle -- which right after a
+// practice round is the feedback line, so tapping the speaker would say
+// "Great work!" instead of the word. Polling the sequence number fixes
+// that at the source rather than by lengthening the guess.
 void learnSpeakWord() {
+  uint32_t before = fetchSpeakSeq();
+
   HTTPClient http;
   http.setConnectTimeout(500);
   http.setTimeout(1000);
@@ -779,8 +900,19 @@ void learnSpeakWord() {
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   http.POST("word_id=" + learnWordId);
   http.end();
-  delay(1800);
-  playSpeechFromPi();
+
+  uint32_t waitStart = millis();
+  while (millis() - waitStart < 12000) {
+    esp_task_wdt_reset();
+    ArduinoOTA.handle();
+    delay(250);
+    uint32_t now_seq = fetchSpeakSeq();
+    if (now_seq != 0 && now_seq != before) {
+      playSpeechFromPi();
+      return;
+    }
+  }
+  Serial.println("learning: speak timed out waiting for synthesis");
 }
 
 // "Let's practice..." + cinematic 3-2-1. Blocking (~3.5s total) -- a short
@@ -890,11 +1022,15 @@ void submitLearningPractice(const String &attempt) {
 
 void drawLearningFeedback() {
   tft.fillScreen(COLOR_BG);
-  tft.setTextDatum(MC_DATUM);
-  tft.setFreeFont(&FreeSans12pt7b);
-  tft.setTextColor(learnFeedbackPassed ? COLOR_PASS : COLOR_FAIL, COLOR_BG);
   String lines[4];
+  // Wrap FIRST: buildWrappedLines() calls useBodyFontOn(), which resets the
+  // datum to TL_DATUM. Setting MC_DATUM before it (as this used to) meant
+  // the centering was silently undone, so every line drew left-aligned
+  // starting at screen center -- i.e. running off the right-hand side.
   int n = buildWrappedLines(tft, learnFeedbackText, tft.width() - 40, lines, 4);
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(learnFeedbackPassed ? COLOR_PASS : COLOR_FAIL, COLOR_BG);
   int y = tft.height() / 2 - (n - 1) * 14;
   for (int i = 0; i < n; i++) {
     tft.drawString(lines[i], tft.width() / 2, y);
@@ -935,10 +1071,14 @@ void serviceLearningMode() {
         return;
       }
 
+      // Let the clock actually BE the resting state for a while before
+      // the next word interrupts it.
+      if (now - learnPhaseStartMs < learnClockDwellMs) break;
+
       static uint32_t lastPoll = 0;
       if (now - lastPoll > LEARN_WORD_POLL_MS) {
         lastPoll = now;
-        bool force = (now - learnPhaseStartMs) > LEARN_FORCE_AFTER_MS;
+        bool force = (now - learnPhaseStartMs) > (learnClockDwellMs + LEARN_FORCE_EXTRA_MS);
         if (fetchLearningWord(force)) {
           learnPhase = LP_WORD_BIG;
           learnPhaseStartMs = now;
@@ -1040,6 +1180,7 @@ void serviceLearningMode() {
       if (now - learnPhaseStartMs > LEARN_FEEDBACK_HOLD_MS) {
         learnPhase = LP_CLOCK;
         learnPhaseStartMs = now;
+        learnClockDwellMs = LEARN_POST_FEEDBACK_DWELL_MS;
         drawClock();
       }
       break;
@@ -1054,6 +1195,7 @@ void enterLearningMode() {
   learnPhase = LP_CLOCK;
   learnPhaseStartMs = millis();
   learnRetryPending = false;
+  learnClockDwellMs = LEARN_FIRST_WORD_DWELL_MS;
   learnHeardText = "";
   drawClock();
 }

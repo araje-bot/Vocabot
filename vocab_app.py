@@ -1246,6 +1246,27 @@ def test_servo():
 
 _WN_POS = {"noun": "n", "verb": "v", "adjective": "a", "adverb": "r"}
 
+# The CYD renders with fixed bitmap fonts and its JSON reader only decodes
+# \n and \" -- a \uXXXX escape (which Flask's jsonify emits for any
+# non-ASCII char) reaches the screen as literal garbage like "u2014".
+# The feedback templates use typographic dashes and curly quotes, so fold
+# those to ASCII before they ever go out.
+_ASCII_FOLD = {
+    "—": "--",   # em dash
+    "–": "-",    # en dash
+    "‘": "'",    # curly quotes
+    "’": "'",
+    "“": '"',
+    "”": '"',
+    "…": "...",  # ellipsis
+}
+
+
+def _ascii_safe(text: str) -> str:
+    for bad, good in _ASCII_FOLD.items():
+        text = text.replace(bad, good)
+    return text.encode("ascii", "ignore").decode("ascii")
+
 
 def _synonyms_for(word_entry: dict, n: int = 2) -> list[str]:
     """WordNet synonyms, filtered to the word's own part of speech and to
@@ -1317,8 +1338,15 @@ def _learning_listen_worker(word_id: str, session_stop: threading.Event) -> None
     with _learning_lock:
         if _learning_state["status"] == "listening":
             # Loop exited some other way (auto-stop-after-speech, manual
-            # stop) with real content -- that's a completed attempt.
-            _learning_state["status"] = "done"
+            # stop). Only call it a completed attempt if we actually got
+            # words -- a stray noise burst can trip voice detection without
+            # producing any transcript, and submitting an empty attempt
+            # would just surface a confusing error instead of the normal
+            # "didn't hear you" retry.
+            if _learning_state["text"].strip():
+                _learning_state["status"] = "done"
+            else:
+                _learning_state["status"] = "no_speech"
         _learning_listen_active = False
 
 
@@ -1425,7 +1453,7 @@ def learning_submit():
     if passed:
         feedback = "Great work!"
     else:
-        feedback = _feedback_text(word, passed, detail, matched_text, attempt)
+        feedback = _ascii_safe(_feedback_text(word, passed, detail, matched_text, attempt))
 
     with _lock:
         now = time.time()
