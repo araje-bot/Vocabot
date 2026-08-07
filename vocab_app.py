@@ -1002,7 +1002,10 @@ def _compute_pending(progress, now):
         first_time = progress["last_cycle_at"] == 0
         if elapsed_ok or first_time:
             undelivered = [w for w in _word_bank if w["id"] not in progress["delivered_ids"]]
-            batch = undelivered[:NEW_WORDS_PER_CYCLE]
+            # Random, not bank order -- the bank was previously served
+            # alphabetically, so every session opened with the same first
+            # words and felt scripted rather than surprising.
+            batch = random.sample(undelivered, min(NEW_WORDS_PER_CYCLE, len(undelivered)))
             if batch:
                 for w in batch:
                     progress["delivered_ids"].append(w["id"])
@@ -1291,11 +1294,20 @@ def _short_example(text: str) -> str:
 
 
 def _synonyms_for(word_entry: dict, n: int = 2) -> list[str]:
-    """WordNet synonyms, filtered to the word's own part of speech and to
-    single words only (multi-word phrases like "glide slope" or "set about"
-    turned up unfiltered and don't read well as a short on-screen synonym).
-    Best-effort -- returns fewer than n (even zero) for words WordNet is
-    thin on; the caller/UI needs to tolerate that."""
+    """Curated synonyms from the word bank, falling back to WordNet.
+
+    The bank (see curate_word_bank.py) now ships two hand-checked synonyms
+    per word, which is strongly preferred: WordNet's output was unusable
+    for teaching -- it returned "analyse" as a synonym for "analyze" (a
+    spelling variant that teaches nothing) and pulled in senses from the
+    wrong domain entirely. The WordNet path stays only as a fallback for
+    any entry lacking curated synonyms.
+    """
+    curated = word_entry.get("synonyms") or []
+    curated = [s for s in curated if s and s.lower() != word_entry["word"].lower()]
+    if len(curated) >= n:
+        return curated[:n]
+
     try:
         from nltk.corpus import wordnet as wn
     except Exception:
@@ -1391,7 +1403,7 @@ def learning_word():
         if not word and request.values.get("force") == "1":
             undelivered = [w for w in _word_bank if w["id"] not in _progress["delivered_ids"]]
             if undelivered:
-                word = undelivered[0]
+                word = random.choice(undelivered)   # see _compute_pending: not bank order
                 _progress["delivered_ids"].append(word["id"])
                 _ensure_word_progress(_progress, word["id"], now)
                 _progress["last_cycle_at"] = now

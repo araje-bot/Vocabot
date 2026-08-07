@@ -1,768 +1,782 @@
 [
   {
     "id": "v-0001",
-    "word": "analyze",
-    "part_of_speech": "verb",
-    "definition": "consider in detail and subject to an analysis in order to discover essential features or meaning",
-    "example_sentence": "Analyze a sonnet by Shakespeare.",
-    "replaces": [
-      "analyse",
-      "canvas",
-      "canvass"
+    "word": "ubiquitous",
+    "part_of_speech": "adjective",
+    "definition": "present or found everywhere",
+    "example_sentence": "Smartphones have become ubiquitous in everyday life.",
+    "synonyms": [
+      "omnipresent",
+      "pervasive"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 3.84
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0002",
-    "word": "approach",
-    "part_of_speech": "noun",
-    "definition": "ideas or actions intended to deal with a problem or situation",
-    "example_sentence": "His approach to every problem is to draw up a list of pros and cons.",
-    "replaces": [
-      "attack"
+    "word": "meticulous",
+    "part_of_speech": "adjective",
+    "definition": "showing great attention to detail",
+    "example_sentence": "She kept meticulous records of every transaction.",
+    "synonyms": [
+      "thorough",
+      "painstaking"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.93
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0003",
-    "word": "area",
-    "part_of_speech": "noun",
-    "definition": "a particular geographical region of indefinite boundary (usually serving some special purpose or distinguished by its people or culture or geography)",
-    "example_sentence": "It was a mountainous area.",
-    "replaces": [
-      "country"
+    "word": "ephemeral",
+    "part_of_speech": "adjective",
+    "definition": "lasting for a very short time",
+    "example_sentence": "Fame can be ephemeral, fading within a single season.",
+    "synonyms": [
+      "fleeting",
+      "transient"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.46
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0004",
-    "word": "assess",
-    "part_of_speech": "verb",
-    "definition": "evaluate or estimate the nature, quality, ability, extent, or significance of",
-    "example_sentence": "The team needs to assess this before moving forward.",
-    "replaces": [
-      "appraise",
-      "evaluate",
-      "measure"
+    "word": "pragmatic",
+    "part_of_speech": "adjective",
+    "definition": "dealing with things in a sensible, realistic way",
+    "example_sentence": "We need a pragmatic solution, not a perfect one.",
+    "synonyms": [
+      "practical",
+      "realistic"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 4.07
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0005",
-    "word": "assume",
-    "part_of_speech": "verb",
-    "definition": "take to be the case or to be true; accept without verification or proof",
-    "example_sentence": "I assume his train was late.",
-    "replaces": [
-      "presume"
+    "word": "ambiguous",
+    "part_of_speech": "adjective",
+    "definition": "open to more than one interpretation",
+    "example_sentence": "His answer was ambiguous and left everyone uncertain.",
+    "synonyms": [
+      "unclear",
+      "vague"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.57
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0006",
-    "word": "authority",
-    "part_of_speech": "noun",
-    "definition": "the power or right to give orders or make decisions",
-    "example_sentence": "He has the authority to issue warrants.",
-    "replaces": [
-      "authorisation",
-      "authorization",
-      "dominance"
+    "word": "candid",
+    "part_of_speech": "adjective",
+    "definition": "truthful and straightforward",
+    "example_sentence": "She gave a candid account of her own mistakes.",
+    "synonyms": [
+      "frank",
+      "honest"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.81
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0007",
-    "word": "available",
+    "word": "coherent",
     "part_of_speech": "adjective",
-    "definition": "obtainable or accessible and ready for use or service",
-    "example_sentence": "Kept a fire extinguisher available.",
-    "replaces": [
-      "available"
+    "definition": "logical and consistent",
+    "example_sentence": "He presented a coherent argument for the change.",
+    "synonyms": [
+      "logical",
+      "consistent"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.28
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0008",
-    "word": "benefit",
-    "part_of_speech": "noun",
-    "definition": "something that aids or promotes well-being",
-    "example_sentence": "For the benefit of all.",
-    "replaces": [
-      "welfare"
+    "word": "diligent",
+    "part_of_speech": "adjective",
+    "definition": "showing careful and persistent effort",
+    "example_sentence": "Her diligent preparation paid off in the final exam.",
+    "synonyms": [
+      "hardworking",
+      "industrious"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.82
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0009",
-    "word": "concept",
-    "part_of_speech": "noun",
-    "definition": "an abstract or general idea inferred or derived from specific instances",
-    "example_sentence": "That is a clear example of concept.",
-    "replaces": [
-      "conception",
-      "construct"
+    "word": "eloquent",
+    "part_of_speech": "adjective",
+    "definition": "fluent and persuasive in speech or writing",
+    "example_sentence": "The speaker was eloquent and held everyone's attention.",
+    "synonyms": [
+      "articulate",
+      "expressive"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.77
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0010",
-    "word": "consist",
-    "part_of_speech": "verb",
-    "definition": "originate (in)",
-    "example_sentence": "The team needs to consist this before moving forward.",
-    "replaces": [
-      "dwell",
-      "lie"
+    "word": "feasible",
+    "part_of_speech": "adjective",
+    "definition": "possible to do easily or conveniently",
+    "example_sentence": "The plan is feasible within our current budget.",
+    "synonyms": [
+      "achievable",
+      "workable"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 3.94
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0011",
-    "word": "context",
-    "part_of_speech": "noun",
-    "definition": "the set of facts or circumstances that surround a situation or event",
-    "example_sentence": "The historical context.",
-    "replaces": [
-      "circumstance",
-      "setting"
+    "word": "impeccable",
+    "part_of_speech": "adjective",
+    "definition": "without any flaws",
+    "example_sentence": "His manners were impeccable throughout the dinner.",
+    "synonyms": [
+      "flawless",
+      "faultless"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.63
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0012",
-    "word": "contract",
-    "part_of_speech": "noun",
-    "definition": "a binding agreement between two or more persons that is enforceable by law",
-    "example_sentence": "That is a clear example of contract.",
-    "replaces": [
-      "contract"
+    "word": "inevitable",
+    "part_of_speech": "adjective",
+    "definition": "certain to happen and impossible to avoid",
+    "example_sentence": "Change was inevitable once the new law passed.",
+    "synonyms": [
+      "unavoidable",
+      "certain"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.94
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0013",
-    "word": "create",
-    "part_of_speech": "verb",
-    "definition": "make or cause to be or to become",
-    "example_sentence": "Create a furor.",
-    "replaces": [
-      "make"
+    "word": "lucid",
+    "part_of_speech": "adjective",
+    "definition": "clear and easy to understand",
+    "example_sentence": "She gave a lucid explanation of a difficult theory.",
+    "synonyms": [
+      "clear",
+      "intelligible"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.02
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0014",
-    "word": "define",
-    "part_of_speech": "verb",
-    "definition": "give a definition for the meaning of a word",
-    "example_sentence": "Define `sadness'.",
-    "replaces": [
-      "define"
+    "word": "obsolete",
+    "part_of_speech": "adjective",
+    "definition": "no longer used or useful",
+    "example_sentence": "That software became obsolete within two years.",
+    "synonyms": [
+      "outdated",
+      "antiquated"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.31
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0015",
-    "word": "derive",
-    "part_of_speech": "verb",
-    "definition": "obtain",
-    "example_sentence": "Derive pleasure from one's garden.",
-    "replaces": [
-      "gain"
+    "word": "plausible",
+    "part_of_speech": "adjective",
+    "definition": "seeming reasonable or probable",
+    "example_sentence": "He offered a plausible reason for arriving late.",
+    "synonyms": [
+      "believable",
+      "credible"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 3.51
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0016",
-    "word": "distribute",
-    "part_of_speech": "verb",
-    "definition": "administer or bestow, as in small portions",
-    "example_sentence": "The team needs to distribute this before moving forward.",
-    "replaces": [
-      "administer",
-      "allot",
-      "deal"
+    "word": "resilient",
+    "part_of_speech": "adjective",
+    "definition": "able to recover quickly from difficulties",
+    "example_sentence": "Children are remarkably resilient after setbacks.",
+    "synonyms": [
+      "tough",
+      "adaptable"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 3.79
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0017",
-    "word": "economy",
-    "part_of_speech": "noun",
-    "definition": "the efficient use of resources",
-    "example_sentence": "Economy of effort.",
-    "replaces": [
-      "economy"
+    "word": "scrutinize",
+    "part_of_speech": "verb",
+    "definition": "examine something closely and critically",
+    "example_sentence": "Auditors will scrutinize every expense report.",
+    "synonyms": [
+      "inspect",
+      "examine"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.87
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0018",
-    "word": "environment",
-    "part_of_speech": "noun",
-    "definition": "the totality of surrounding conditions",
-    "example_sentence": "He longed for the comfortable environment of his living room.",
-    "replaces": [
-      "environment"
+    "word": "tenacious",
+    "part_of_speech": "adjective",
+    "definition": "holding firmly to a purpose; persistent",
+    "example_sentence": "She was tenacious in her search for the truth.",
+    "synonyms": [
+      "persistent",
+      "determined"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.87
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0019",
-    "word": "establish",
-    "part_of_speech": "verb",
-    "definition": "set up or found",
-    "example_sentence": "The team needs to establish this before moving forward.",
-    "replaces": [
-      "found",
-      "launch"
+    "word": "versatile",
+    "part_of_speech": "adjective",
+    "definition": "able to adapt to many different functions",
+    "example_sentence": "It is a versatile tool that handles many jobs.",
+    "synonyms": [
+      "adaptable",
+      "flexible"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.46
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0020",
-    "word": "estimate",
-    "part_of_speech": "verb",
-    "definition": "judge tentatively or form an estimate of (quantities or time)",
-    "example_sentence": "I estimate this chicken to weigh three pounds.",
-    "replaces": [
-      "approximate",
-      "gauge",
-      "guess"
+    "word": "arbitrary",
+    "part_of_speech": "adjective",
+    "definition": "based on random choice rather than reason",
+    "example_sentence": "The deadline felt arbitrary and rather unfair.",
+    "synonyms": [
+      "random",
+      "unjustified"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 4.29
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0021",
-    "word": "evident",
+    "word": "benevolent",
     "part_of_speech": "adjective",
-    "definition": "clearly revealed to the mind or the senses or judgment",
-    "example_sentence": "Evident hostility.",
-    "replaces": [
-      "apparent",
-      "manifest",
-      "patent"
+    "definition": "well meaning and kindly",
+    "example_sentence": "A benevolent donor funded the entire library.",
+    "synonyms": [
+      "kind",
+      "charitable"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 3.99
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0022",
-    "word": "export",
-    "part_of_speech": "verb",
-    "definition": "sell or transfer abroad",
-    "example_sentence": "We export less than we import and have a negative trade balance.",
-    "replaces": [
-      "export"
+    "word": "concise",
+    "part_of_speech": "adjective",
+    "definition": "giving information clearly in few words",
+    "example_sentence": "Keep your summary concise and easy to scan.",
+    "synonyms": [
+      "brief",
+      "succinct"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 4.24
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0023",
-    "word": "factor",
-    "part_of_speech": "noun",
-    "definition": "anything that contributes causally to a result",
-    "example_sentence": "A number of factors determined the outcome.",
-    "replaces": [
-      "factor"
+    "word": "deter",
+    "part_of_speech": "verb",
+    "definition": "discourage someone from doing something",
+    "example_sentence": "Higher fines may deter reckless driving.",
+    "synonyms": [
+      "discourage",
+      "dissuade"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.67
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0024",
-    "word": "finance",
-    "part_of_speech": "noun",
-    "definition": "the commercial activity of providing funds and capital",
-    "example_sentence": "That is a clear example of finance.",
-    "replaces": [
-      "finance"
+    "word": "formidable",
+    "part_of_speech": "adjective",
+    "definition": "inspiring respect or fear through size or skill",
+    "example_sentence": "They faced a formidable opponent in the final.",
+    "synonyms": [
+      "daunting",
+      "intimidating"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.65
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0025",
-    "word": "formula",
-    "part_of_speech": "noun",
-    "definition": "something regarded as a normative example",
-    "example_sentence": "His formula for impressing visitors.",
-    "replaces": [
-      "convention",
-      "normal",
-      "pattern"
+    "word": "gregarious",
+    "part_of_speech": "adjective",
+    "definition": "fond of company; sociable",
+    "example_sentence": "He is gregarious and makes friends very easily.",
+    "synonyms": [
+      "sociable",
+      "outgoing"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.45
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0026",
-    "word": "function",
-    "part_of_speech": "noun",
-    "definition": "what something is used for",
-    "example_sentence": "The function of an auger is to bore holes.",
-    "replaces": [
-      "purpose",
-      "role",
-      "use"
+    "word": "hinder",
+    "part_of_speech": "verb",
+    "definition": "create difficulties that delay something",
+    "example_sentence": "Heavy rain could hinder the rescue effort.",
+    "synonyms": [
+      "impede",
+      "obstruct"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.78
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0027",
-    "word": "identify",
-    "part_of_speech": "verb",
-    "definition": "recognize as being; establish the identity of someone or something",
-    "example_sentence": "The team needs to identify this before moving forward.",
-    "replaces": [
-      "place"
+    "word": "inherent",
+    "part_of_speech": "adjective",
+    "definition": "existing as a natural, inseparable part",
+    "example_sentence": "There are inherent risks in any investment.",
+    "synonyms": [
+      "intrinsic",
+      "innate"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.56
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0028",
-    "word": "income",
-    "part_of_speech": "noun",
-    "definition": "the financial gain (earned or unearned) accruing over a given period of time",
-    "example_sentence": "That is a clear example of income.",
-    "replaces": [
-      "income"
+    "word": "mitigate",
+    "part_of_speech": "verb",
+    "definition": "make something less severe or harmful",
+    "example_sentence": "Planting trees can mitigate the summer heat.",
+    "synonyms": [
+      "alleviate",
+      "lessen"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.97
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0029",
-    "word": "indicate",
-    "part_of_speech": "verb",
-    "definition": "be a signal for or a symptom of",
-    "example_sentence": "These symptoms indicate a serious illness.",
-    "replaces": [
-      "bespeak",
-      "betoken",
-      "point"
+    "word": "novice",
+    "part_of_speech": "noun",
+    "definition": "a person new to an activity; a beginner",
+    "example_sentence": "As a novice, he asked a great many questions.",
+    "synonyms": [
+      "beginner",
+      "newcomer"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.35
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0030",
-    "word": "individual",
-    "part_of_speech": "noun",
-    "definition": "a human being",
-    "example_sentence": "That is a clear example of individual.",
-    "replaces": [
-      "mortal",
-      "person",
-      "somebody"
+    "word": "obscure",
+    "part_of_speech": "adjective",
+    "definition": "not well known or hard to understand",
+    "example_sentence": "The reference was obscure to most of the readers.",
+    "synonyms": [
+      "unclear",
+      "cryptic"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.0
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0031",
-    "word": "interpret",
-    "part_of_speech": "verb",
-    "definition": "make sense of; assign a meaning to",
-    "example_sentence": "How do you interpret his behavior?.",
-    "replaces": [
-      "construe",
-      "see"
+    "word": "profound",
+    "part_of_speech": "adjective",
+    "definition": "very great, deep, or intense",
+    "example_sentence": "The book had a profound effect on her thinking.",
+    "synonyms": [
+      "deep",
+      "intense"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 3.81
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0032",
-    "word": "involve",
-    "part_of_speech": "verb",
-    "definition": "connect closely and often incriminatingly",
-    "example_sentence": "The team needs to involve this before moving forward.",
-    "replaces": [
-      "affect",
-      "regard"
+    "word": "reluctant",
+    "part_of_speech": "adjective",
+    "definition": "unwilling and hesitant",
+    "example_sentence": "He was reluctant to share the news with anyone.",
+    "synonyms": [
+      "hesitant",
+      "unwilling"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 4.28
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0033",
-    "word": "issue",
-    "part_of_speech": "noun",
-    "definition": "an important question that is in dispute and must be settled",
-    "example_sentence": "The issue could be settled by requiring public education for everyone.",
-    "replaces": [
-      "issue"
+    "word": "substantiate",
+    "part_of_speech": "verb",
+    "definition": "support a claim with evidence",
+    "example_sentence": "You must substantiate that claim with real data.",
+    "synonyms": [
+      "verify",
+      "corroborate"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.23
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0034",
-    "word": "labor",
-    "part_of_speech": "noun",
-    "definition": "a social class comprising those who do manual labor or work for wages",
-    "example_sentence": "There is a shortage of skilled labor in this field.",
-    "replaces": [
-      "labour",
-      "proletariat"
+    "word": "trivial",
+    "part_of_speech": "adjective",
+    "definition": "of little value or importance",
+    "example_sentence": "Try not to waste time on trivial details.",
+    "synonyms": [
+      "insignificant",
+      "minor"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.77
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0035",
-    "word": "legal",
+    "word": "viable",
     "part_of_speech": "adjective",
-    "definition": "of or relating to jurisprudence",
-    "example_sentence": "Legal loophole.",
-    "replaces": [
-      "legal"
+    "definition": "capable of working successfully",
+    "example_sentence": "Is this a viable business model for next year?",
+    "synonyms": [
+      "workable",
+      "practicable"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.08
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0036",
-    "word": "major",
+    "word": "adept",
     "part_of_speech": "adjective",
-    "definition": "of greater importance or stature or rank",
-    "example_sentence": "A major artist.",
-    "replaces": [
-      "major"
+    "definition": "very skilled at something",
+    "example_sentence": "She is adept at solving complex problems.",
+    "synonyms": [
+      "skilled",
+      "proficient"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.3
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0037",
-    "word": "method",
-    "part_of_speech": "noun",
-    "definition": "a way of doing something, especially a systematic way; implies an orderly logical arrangement (usually in steps)",
-    "example_sentence": "That is a clear example of method.",
-    "replaces": [
-      "method"
+    "word": "compelling",
+    "part_of_speech": "adjective",
+    "definition": "holding attention; convincing",
+    "example_sentence": "He made a compelling case for reforming the rules.",
+    "synonyms": [
+      "persuasive",
+      "gripping"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.8
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0038",
-    "word": "occur",
+    "word": "discern",
     "part_of_speech": "verb",
-    "definition": "come to pass",
-    "example_sentence": "Nothing occurred that seemed important.",
-    "replaces": [
-      "hap",
-      "happen",
-      "pass"
+    "definition": "perceive or recognize something",
+    "example_sentence": "It was hard to discern his real motive.",
+    "synonyms": [
+      "perceive",
+      "distinguish"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.47
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0039",
-    "word": "period",
-    "part_of_speech": "noun",
-    "definition": "an amount of time",
-    "example_sentence": "A time period of 30 years.",
-    "replaces": [
-      "period"
+    "word": "exemplify",
+    "part_of_speech": "verb",
+    "definition": "be a typical example of something",
+    "example_sentence": "Her work exemplifies careful, patient research.",
+    "synonyms": [
+      "illustrate",
+      "typify"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.21
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0040",
-    "word": "policy",
-    "part_of_speech": "noun",
-    "definition": "a plan of action adopted by an individual or social group",
-    "example_sentence": "It was a policy of retribution.",
-    "replaces": [
-      "policy"
+    "word": "futile",
+    "part_of_speech": "adjective",
+    "definition": "producing no useful result",
+    "example_sentence": "Further argument seemed futile at that stage.",
+    "synonyms": [
+      "pointless",
+      "fruitless"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.17
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0041",
-    "word": "principle",
-    "part_of_speech": "noun",
-    "definition": "a basic generalization that is accepted as true and that can be used as a basis for reasoning or conduct",
-    "example_sentence": "Their principles of composition characterized all their works.",
-    "replaces": [
-      "rule"
+    "word": "innovative",
+    "part_of_speech": "adjective",
+    "definition": "introducing new methods or ideas",
+    "example_sentence": "They developed an innovative approach to recycling.",
+    "synonyms": [
+      "inventive",
+      "original"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.34
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0042",
-    "word": "proceed",
-    "part_of_speech": "verb",
-    "definition": "continue talking;  he continued,",
-    "example_sentence": "The team needs to proceed this before moving forward.",
-    "replaces": [
-      "continue"
+    "word": "intricate",
+    "part_of_speech": "adjective",
+    "definition": "very complicated or detailed",
+    "example_sentence": "The watch has an intricate internal mechanism.",
+    "synonyms": [
+      "complex",
+      "elaborate"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 4.18
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0043",
-    "word": "process",
-    "part_of_speech": "noun",
-    "definition": "a particular course of action intended to achieve a result",
-    "example_sentence": "It was a process of trial and error.",
-    "replaces": [
-      "procedure"
+    "word": "prudent",
+    "part_of_speech": "adjective",
+    "definition": "acting with care and thought for the future",
+    "example_sentence": "It is prudent to save money for emergencies.",
+    "synonyms": [
+      "sensible",
+      "cautious"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.26
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0044",
-    "word": "require",
-    "part_of_speech": "verb",
-    "definition": "require as useful, just, or proper",
-    "example_sentence": "Success usually requires hard work.",
-    "replaces": [
-      "ask",
-      "demand",
-      "involve"
+    "word": "redundant",
+    "part_of_speech": "adjective",
+    "definition": "not needed; more than is necessary",
+    "example_sentence": "Please remove the redundant sentences from the draft.",
+    "synonyms": [
+      "superfluous",
+      "unnecessary"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.78
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0045",
-    "word": "research",
-    "part_of_speech": "noun",
-    "definition": "a search for knowledge",
-    "example_sentence": "Their pottery deserves more research than it has received.",
-    "replaces": [
-      "enquiry",
-      "inquiry"
+    "word": "skeptical",
+    "part_of_speech": "adjective",
+    "definition": "not easily convinced; having doubts",
+    "example_sentence": "She remained skeptical of the company's promise.",
+    "synonyms": [
+      "doubtful",
+      "unconvinced"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.39
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0046",
-    "word": "respond",
+    "word": "articulate",
     "part_of_speech": "verb",
-    "definition": "react verbally",
-    "example_sentence": "The team needs to respond this before moving forward.",
-    "replaces": [
-      "answer",
-      "reply"
+    "definition": "express an idea clearly in words",
+    "example_sentence": "He could not articulate his concerns very clearly.",
+    "synonyms": [
+      "express",
+      "convey"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.53
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0047",
-    "word": "role",
-    "part_of_speech": "noun",
-    "definition": "the actions and activities assigned to or required or expected of a person or group",
-    "example_sentence": "Play its role.",
-    "replaces": [
-      "function",
-      "office",
-      "part"
+    "word": "ascertain",
+    "part_of_speech": "verb",
+    "definition": "find something out for certain",
+    "example_sentence": "We must ascertain the exact cause of the failure.",
+    "synonyms": [
+      "determine",
+      "establish"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.16
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0048",
-    "word": "section",
-    "part_of_speech": "noun",
-    "definition": "a self-contained part of a larger composition (written or musical)",
-    "example_sentence": "He always turns first to the business section.",
-    "replaces": [
-      "subdivision"
+    "word": "conducive",
+    "part_of_speech": "adjective",
+    "definition": "making a particular outcome more likely",
+    "example_sentence": "A quiet room is conducive to focused study.",
+    "synonyms": [
+      "favourable",
+      "helpful"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.0
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0049",
-    "word": "sector",
-    "part_of_speech": "noun",
-    "definition": "a social group that forms part of the society or the economy",
-    "example_sentence": "The public sector.",
-    "replaces": [
-      "sector"
+    "word": "detrimental",
+    "part_of_speech": "adjective",
+    "definition": "tending to cause harm",
+    "example_sentence": "Constant stress is detrimental to your health.",
+    "synonyms": [
+      "harmful",
+      "damaging"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.66
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0050",
-    "word": "significant",
+    "word": "empirical",
     "part_of_speech": "adjective",
-    "definition": "important in effect or meaning",
-    "example_sentence": "A significant change in tax laws.",
-    "replaces": [
-      "important"
+    "definition": "based on observation rather than theory",
+    "example_sentence": "The claim still lacks solid empirical support.",
+    "synonyms": [
+      "observed",
+      "factual"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.98
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0051",
-    "word": "similar",
-    "part_of_speech": "adjective",
-    "definition": "marked by correspondence or resemblance",
-    "example_sentence": "Similar food at similar prices.",
-    "replaces": [
-      "similar"
+    "word": "exacerbate",
+    "part_of_speech": "verb",
+    "definition": "make a problem worse",
+    "example_sentence": "Ignoring the leak will only exacerbate the damage.",
+    "synonyms": [
+      "worsen",
+      "aggravate"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.21
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0052",
-    "word": "source",
-    "part_of_speech": "noun",
-    "definition": "the place where something begins, where it springs into being",
-    "example_sentence": "Pittsburgh is the source of the Ohio River.",
-    "replaces": [
-      "beginning",
-      "origin",
-      "root"
+    "word": "indispensable",
+    "part_of_speech": "adjective",
+    "definition": "absolutely necessary",
+    "example_sentence": "Good sleep is indispensable for clear thinking.",
+    "synonyms": [
+      "essential",
+      "vital"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.15
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0053",
-    "word": "specific",
-    "part_of_speech": "adjective",
-    "definition": "(sometimes followed by `to') applying to or characterized by or distinguishing something particular or special or unique",
-    "example_sentence": "Rules with specific application.",
-    "replaces": [
-      "specific"
+    "word": "nuance",
+    "part_of_speech": "noun",
+    "definition": "a very subtle difference in meaning or tone",
+    "example_sentence": "He missed the nuance in her polite reply.",
+    "synonyms": [
+      "subtlety",
+      "distinction"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 5.03
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0054",
-    "word": "structure",
-    "part_of_speech": "noun",
-    "definition": "a thing constructed; a complex entity constructed of many parts",
-    "example_sentence": "The structure consisted of a series of arches.",
-    "replaces": [
-      "construction"
+    "word": "paramount",
+    "part_of_speech": "adjective",
+    "definition": "more important than anything else",
+    "example_sentence": "Safety is paramount on any construction site.",
+    "synonyms": [
+      "supreme",
+      "foremost"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.84
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0055",
-    "word": "theory",
-    "part_of_speech": "noun",
-    "definition": "a well-substantiated explanation of some aspect of the natural world; an organized system of accepted knowledge that applies in a variety of circumstances to explain a specific set of phenomena",
-    "example_sentence": "True in fact and theory.",
-    "replaces": [
-      "theory"
+    "word": "reconcile",
+    "part_of_speech": "verb",
+    "definition": "make two things consistent, or restore friendship",
+    "example_sentence": "They tried to reconcile the two conflicting reports.",
+    "synonyms": [
+      "settle",
+      "harmonize"
     ],
-    "category": "academic",
-    "difficulty": 1,
-    "zipf_frequency": 4.88
+    "category": "advanced",
+    "difficulty": 3
   },
   {
     "id": "v-0056",
-    "word": "vary",
-    "part_of_speech": "verb",
-    "definition": "become different in some particular way, without permanently losing one's or its former characteristics or essence",
-    "example_sentence": "The team needs to vary this before moving forward.",
-    "replaces": [
-      "alter",
-      "change"
+    "word": "subsequent",
+    "part_of_speech": "adjective",
+    "definition": "coming after something else in time",
+    "example_sentence": "Subsequent tests confirmed the original result.",
+    "synonyms": [
+      "following",
+      "later"
     ],
-    "category": "academic",
-    "difficulty": 2,
-    "zipf_frequency": 4.25
+    "category": "advanced",
+    "difficulty": 3
+  },
+  {
+    "id": "v-0057",
+    "word": "candour",
+    "part_of_speech": "noun",
+    "definition": "the quality of being open and honest",
+    "example_sentence": "Her candour during the review surprised everyone.",
+    "synonyms": [
+      "frankness",
+      "openness"
+    ],
+    "category": "advanced",
+    "difficulty": 3
+  },
+  {
+    "id": "v-0058",
+    "word": "alleviate",
+    "part_of_speech": "verb",
+    "definition": "make suffering or a problem less severe",
+    "example_sentence": "The medicine helped alleviate his back pain.",
+    "synonyms": [
+      "ease",
+      "relieve"
+    ],
+    "category": "advanced",
+    "difficulty": 3
+  },
+  {
+    "id": "v-0059",
+    "word": "astute",
+    "part_of_speech": "adjective",
+    "definition": "having sharp judgement; shrewd",
+    "example_sentence": "She made an astute observation about the market.",
+    "synonyms": [
+      "shrewd",
+      "perceptive"
+    ],
+    "category": "advanced",
+    "difficulty": 3
+  },
+  {
+    "id": "v-0060",
+    "word": "cumbersome",
+    "part_of_speech": "adjective",
+    "definition": "large or complicated and hard to use",
+    "example_sentence": "The old approval process was slow and cumbersome.",
+    "synonyms": [
+      "unwieldy",
+      "burdensome"
+    ],
+    "category": "advanced",
+    "difficulty": 3
   }
 ]
