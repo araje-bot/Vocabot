@@ -741,6 +741,20 @@ bool fetchLearningWord(bool force) {
   return learnWordId.length() > 0;
 }
 
+// Ask the Pi to render this word's audio NOW, in the background, so it's
+// already on disk by the time the speaker button is tapped. Returns
+// immediately (the Pi answers before synthesis finishes) -- without this,
+// synthesis only started on tap and the speaker felt several seconds slow.
+void prepareLearningSpeech() {
+  HTTPClient http;
+  http.setConnectTimeout(500);
+  http.setTimeout(1200);
+  http.begin(piBaseUrl() + "/learning/speak");
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.POST("word_id=" + learnWordId + "&prepare=1");
+  http.end();
+}
+
 String capFirst(const String &s);
 
 void drawWordBig() {
@@ -887,14 +901,24 @@ void drawWordSettled() {
   }
   if (synLine.length()) tft.drawString(synLine, PAD_X, y);
 
-  y += 38;
+  y += 34;
   tft.setTextColor(TFT_WHITE, COLOR_BG);
-  String lines[2];
-  int n = buildWrappedLines(tft, learnExample, contentWidth(), lines, 2);
+  // Was capped at 2 lines, which silently truncated longer examples --
+  // the speaker would read a sentence whose ending was never on screen.
+  // MAX_EX_LINES is set from the space actually available: the example
+  // starts at y and each line is EX_LINE_H tall, so cap at whatever fits
+  // above the bottom edge rather than at an arbitrary number.
+  const int EX_LINE_H = 25;
+  const int MAX_EX_LINES = 5;
+  String lines[MAX_EX_LINES];
+  int fits = (tft.height() - 6 - y) / EX_LINE_H;
+  if (fits > MAX_EX_LINES) fits = MAX_EX_LINES;
+  if (fits < 1) fits = 1;
+  int n = buildWrappedLines(tft, learnExample, contentWidth(), lines, fits);
   tft.setTextDatum(TL_DATUM);  // buildWrappedLines resets the datum -- restore it
   for (int i = 0; i < n; i++) {
     tft.drawString(lines[i], PAD_X, y);
-    y += 26;
+    y += EX_LINE_H;
   }
 }
 
@@ -1123,6 +1147,10 @@ void serviceLearningMode() {
           learnPhase = LP_WORD_BIG;
           learnPhaseStartMs = now;
           drawWordBig();
+          // Kick off TTS now; the word sits on screen for LEARN_BIG_WORD_MS
+          // (7s) plus however long the user reads, which is ample cover for
+          // synthesis, so the speaker button responds instantly later.
+          prepareLearningSpeech();
         }
       }
       break;

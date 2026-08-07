@@ -1268,6 +1268,28 @@ def _ascii_safe(text: str) -> str:
     return text.encode("ascii", "ignore").decode("ascii")
 
 
+# The CYD shows the example on a fixed, non-scrolling area (~5 wrapped
+# lines). Bank entries are mostly short, but a long one would run past the
+# bottom edge -- and since the speaker reads the FULL text, the user would
+# hear an ending that was never on screen. Trim here, once, so the spoken
+# and displayed versions can't diverge.
+_EXAMPLE_MAX_CHARS = 95
+
+
+def _short_example(text: str) -> str:
+    text = _ascii_safe((text or "").strip())
+    if len(text) <= _EXAMPLE_MAX_CHARS:
+        return text
+    # Prefer cutting at a clause boundary, else at the last whole word.
+    head = text[:_EXAMPLE_MAX_CHARS]
+    for sep in ("; ", ", "):
+        idx = head.rfind(sep)
+        if idx > _EXAMPLE_MAX_CHARS // 2:
+            return head[:idx].rstrip(" ,;") + "."
+    idx = head.rfind(" ")
+    return (head[:idx] if idx > 0 else head).rstrip(" ,;") + "."
+
+
 def _synonyms_for(word_entry: dict, n: int = 2) -> list[str]:
     """WordNet synonyms, filtered to the word's own part of speech and to
     single words only (multi-word phrases like "glide slope" or "set about"
@@ -1383,7 +1405,7 @@ def learning_word():
         word=word["word"],
         part_of_speech=word.get("part_of_speech", ""),
         definition=word.get("definition", "").split(";")[0].strip(),
-        example=word.get("example_sentence", ""),
+        example=_short_example(word.get("example_sentence", "")),
         synonyms=_synonyms_for(word),
     )
 
@@ -1397,14 +1419,29 @@ def learning_speak():
     word = _bank_by_id.get(wid)
     if not word:
         return jsonify(ok=False, error="unknown word_id"), 400
-    example = word.get("example_sentence", "")
+    example = _short_example(word.get("example_sentence", ""))
     text = f"{word['word']}. For example: {example}" if example else word["word"]
-    # SYNCHRONOUS on purpose (unlike the _async used elsewhere): this only
-    # returns once Piper has actually written the WAV. The async version
-    # returns instantly, which left the CYD guessing when the file was
-    # ready -- it raced synthesis and played the PREVIOUS clip instead
-    # (tapping the speaker would say the last round's feedback line).
-    # Flask runs threaded, so blocking this one request is harmless.
+
+    # ?prepare=1 -- fire-and-forget pre-render, issued as soon as the word
+    # appears on screen. Piper takes a few seconds, so synthesizing on the
+    # button tap made the speaker feel laggy; by the time the user actually
+    # taps, this has usually already finished.
+    if request.values.get("prepare") == "1":
+        if not speech_output.already_synthesized(text):
+            speech_output.queue_speech_async(text)
+        return jsonify(ok=True, prepared=True)
+
+    # Tap path. If the pre-render already produced exactly this clip,
+    # there's nothing to do and we return instantly.
+    if speech_output.already_synthesized(text):
+        return jsonify(ok=True, cached=True)
+
+    # Otherwise synthesize SYNCHRONOUSLY (unlike the _async used elsewhere):
+    # only return once Piper has actually written the WAV. The async version
+    # returns instantly, which left the CYD guessing when the file was ready
+    # -- it raced synthesis and played the PREVIOUS clip instead (tapping the
+    # speaker would say the last round's feedback line). Flask runs threaded,
+    # so blocking this one request is harmless.
     speech_output.queue_speech(text)
     return jsonify(ok=True)
 

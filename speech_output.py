@@ -32,7 +32,21 @@ PIPER_MODEL = Path(os.environ.get("PIPER_MODEL", str(Path.home() / "piper/voices
 PIPER_LENGTH_SCALE = os.environ.get("PIPER_LENGTH_SCALE", "1.0")
 
 _lock = threading.Lock()
-_speech = {"seq": 0, "text": "", "busy_until": 0.0}
+_speech = {"seq": 0, "text": "", "busy_until": 0.0, "full_text": ""}
+
+
+def already_synthesized(text: str) -> bool:
+    """True when SPEECH_WAV already holds exactly this text.
+
+    Lets callers skip a redundant re-synthesis (several seconds of Piper)
+    when the clip they want is already on disk -- used by Learning Mode to
+    pre-render a word's audio while it's on screen so the speaker button
+    plays instantly instead of waiting for synthesis on tap."""
+    text = (text or "").strip()
+    if not text:
+        return False
+    with _lock:
+        return _speech.get("full_text") == text and SPEECH_WAV.is_file()
 
 
 def wav_path() -> Path:
@@ -200,6 +214,7 @@ def queue_speech(text: str) -> int:
     with _lock:
         _speech["seq"] += 1
         _speech["text"] = text[:120]
+        _speech["full_text"] = text   # untruncated, for already_synthesized()
         # ESP32 polls ~4x/sec, then streams; small margin on top of clip length.
         _speech["busy_until"] = time.time() + _wav_seconds(SPEECH_WAV) + 1.5
         return _speech["seq"]
